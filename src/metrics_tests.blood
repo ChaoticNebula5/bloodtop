@@ -12,3 +12,17 @@ test "account for cache, reclaimable slab, buffers and swap" {
     memory(mut s, "Cached: 128 kB\nSReclaimable: 32 kB\nBuffers: 40 kB\nSwapTotal: 100 kB\nSwapFree: 90 kB")
     assert s.cached == 160 && s.buffers == 40 && s.swap - s.swap_free == 10
 }
+
+test "sanitize terminal controls in interface and mount names" {
+    assert metric_name("work\x1b[2J") == "work?[2J"
+}
+
+test "cycle past the last network interface to the totals" {
+    provide { LinuxMetrics, std.sys.Host } {
+        let prev = Sample { time: 0 }
+        let now = Sample { time: 1000000000 }
+        network(mut now, " eth0: 1048576 1 2 3 4 5 6 7 2097152")
+        let lines = metric_lines(prev, now, 80, 3, 2)
+        assert lines.len() == 1 && lines[0].contains("1 MiB down  2 MiB up")
+    }
+}

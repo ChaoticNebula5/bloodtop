@@ -37,7 +37,9 @@ priv fn cpu_lines(prev: Sample, now: Sample, width: u64) -> Vec<str> needs { std
         let before = prev.cores.lookup(id) ?? core
         let ticks = delta(core.ticks, before.ticks)
         let used = percent(delta(ticks, delta(core.idle, before.idle)), ticks)
-        let cell = "C$id $used%"
+        let cell = "C$id "
+        cell.push_u64_pad_start(used, 3, std.text.Char(' '))
+        cell.push("%")
         if !row.is_empty() && row.len() + 2 + cell.len() > width {
             lines.push(move row)
             row = ""
@@ -58,11 +60,26 @@ priv fn metric_name(name: str) -> str {
     clean
 }
 
-priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u64, index: u64, disk: bool) -> Vec<str> needs { LinuxMetrics } {
+priv fn ipv6_address(name: str) -> str needs { std.sys.Fs } {
+    let addresses = std.sys.Fs.read_text("/proc/net/if_inet6") ?? ""
+    for line in addresses.lines_views() {
+        let fields = line.split_whitespace()
+        if fields.len() < 6 || fields[5] != name || fields[0].len() != 32 { continue }
+        let ip = ""
+        for i in 0..8 {
+            if i > 0 { ip.push(":") }
+            ip.push(fields[0][i * 4..i * 4 + 4])
+        }
+        return ip
+    }
+    "no address"
+}
+
+priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u64, index: u64, disk: bool) -> Vec<str> needs { std.sys.Fs, LinuxMetrics } {
     let rows: Vec<str> = []
     let names = now.keys_view()
     for i in 0..names.len() {
-        if index > 0 && (index - 1) % names.len() != i { continue }
+        if index > 0 && index != i + 1 { continue }
         let name = names[i]
         let .Some(t) = now.lookup(name) else { continue }
         let last = prev.lookup(name) ?? t
@@ -73,10 +90,14 @@ priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u
             let busy = percent(delta(t.busy_ms, last.busy_ms), elapsed / 1000000)
             rows.push("$label  R $incoming  W $outgoing KiB/s  $busy% busy")
         } else {
-            rows.push("$label  ${interface_address(name)}  down $incoming  up $outgoing KiB/s")
-            if index > 0 {
-                rows.push("Total  ${t.received / 1048576} MiB down  ${t.sent / 1048576} MiB up")
+            let address = interface_address(name)
+            if address.is_empty() {
+                rows.push("$label  ${ipv6_address(name)}")
+                rows.push("down $incoming  up $outgoing KiB/s")
+            } else {
+                rows.push("$label  $address  down $incoming  up $outgoing KiB/s")
             }
+            rows.push("Total  ${t.received / 1048576} MiB down  ${t.sent / 1048576} MiB up")
         }
     }
     rows
@@ -93,12 +114,13 @@ priv fn metric_lines(prev: Sample, now: Sample, width: u64, panel: u64, index: u
         ]
     }
     if panel == 3 {
-        if index == 0 {
+        let nic = index % (now.interfaces.len() + 1)
+        if nic == 0 {
             return ["${now.interfaces.len()} interfaces  ${now.rx / 1048576} MiB down  ${now.tx / 1048576} MiB up"]
         }
-        return device_lines(prev.interfaces, now.interfaces, elapsed, index, false)
+        return device_lines(prev.interfaces, now.interfaces, elapsed, nic, false)
     }
-    let rows = device_lines(prev.disks, now.disks, elapsed, index, true)
+    let rows = device_lines(prev.disks, now.disks, elapsed, index % (now.disks.len() + 1), true)
     let mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? ""
     for line in mounts.lines_views() {
         if !line.starts_with("/dev/") && !line.starts_with("overlay / ") { continue }
