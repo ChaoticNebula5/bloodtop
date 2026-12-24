@@ -1,0 +1,70 @@
+namespace bloodtop
+
+priv fn battery_line(event: str) -> str {
+    let fields: Map<str, u64> = Map.new()
+    let status = "Unknown"
+    for line in event.lines_views() {
+        if !line.starts_with("POWER_SUPPLY_") { continue }
+        let at = line.find("=") ?? line.len()
+        if at == line.len() { continue }
+        let key = line[13..at]
+        let value = line[at + 1..]
+        if key == "STATUS" {
+            if value == "Charging" || value == "Discharging" || value == "Full" || value == "Not charging" {
+                status = value.clone()
+            }
+        } else if (try std.num.parse_u64(value)).ok() is .Some(n) {
+            fields.insert(key.clone(), n)
+        }
+    }
+    if (fields.get("PRESENT") ?? 1) == 0 { return "" }
+    let energy = fields.contains("ENERGY_NOW")
+    let current = fields.get(if energy { "ENERGY_NOW" } else { "CHARGE_NOW" }) ?? 0
+    let full = fields.get(if energy { "ENERGY_FULL" } else { "CHARGE_FULL" }) ?? 0
+    let draw = fields.get(if energy { "POWER_NOW" } else { "CURRENT_NOW" }) ?? 0
+    let capacity = fields.get("CAPACITY") ?? if full > 0 { (current.to_f64() * 100.0 / full.to_f64()).to_u64() } else { 101 }
+    if capacity > 100 { return "" }
+    let out = "BAT  $capacity%  $status"
+    let power = fields.get("POWER_NOW") ?? 0
+    if power > 0 { out.push("  ${power / 1000000}.${power / 100000 % 10} W") }
+    if status == "Discharging" || status == "Charging" {
+        let charging = status == "Charging"
+        let key = if charging { "TIME_TO_FULL_NOW" } else { "TIME_TO_EMPTY_NOW" }
+        let seconds = fields.get(key) ?? 0
+        let remaining = if charging { full - std.num.min(current, full) } else { current }
+        let minutes = if seconds > 0 { seconds / 60 } else if draw > 0 {
+            (remaining.to_f64() * 60.0 / draw.to_f64()).to_u64()
+        } else { 0 }
+        if minutes > 0 && minutes < 100000 {
+            out.push("  ${minutes / 60}h ${minutes % 60}m")
+            out.push(if charging { " to full" } else { " left" })
+        }
+    }
+    out
+}
+
+priv struct Hardware {
+    priv batteries: Vec<str> = []
+    priv until_scan: u64 = 0
+}
+
+priv fn hardware_lines(mut hw: Hardware) -> Vec<str> needs { std.sys.Fs } {
+    if hw.until_scan == 0 {
+        hw.batteries.clear()
+        let supplies = std.sys.Fs.list("/sys/class/power_supply") ?? []
+        for supply in supplies {
+            let path = "/sys/class/power_supply/${supply.name}"
+            if (std.sys.Fs.read_text("$path/type") ?? "").trim() == "Battery" {
+                hw.batteries.push("$path/uevent")
+            }
+        }
+        hw.until_scan = 60
+    }
+    hw.until_scan -= 1
+    let lines: Vec<str> = []
+    for path in hw.batteries {
+        let line = battery_line(std.sys.Fs.read_text(path) ?? "")
+        if !line.is_empty() { lines.push(move line) }
+    }
+    lines
+}

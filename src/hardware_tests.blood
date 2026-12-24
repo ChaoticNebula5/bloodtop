@@ -1,0 +1,15 @@
+namespace bloodtop
+
+test "battery estimates use matching charge or energy units" {
+    let charge = "POWER_SUPPLY_CHARGE_FULL=4000\nPOWER_SUPPLY_CHARGE_NOW=3000\nPOWER_SUPPLY_CURRENT_NOW=2000\n"
+    assert battery_line("${charge}POWER_SUPPLY_STATUS=Charging") == "BAT  75%  Charging  0h 30m to full"
+    assert battery_line("${charge}POWER_SUPPLY_STATUS=Discharging") == "BAT  75%  Discharging  1h 30m left"
+    let energy = "POWER_SUPPLY_ENERGY_FULL=10000000\nPOWER_SUPPLY_ENERGY_NOW=5000000\nPOWER_SUPPLY_POWER_NOW=2500000\n"
+    assert battery_line("${energy}POWER_SUPPLY_STATUS=Discharging") == "BAT  50%  Discharging  2.5 W  2h 0m left"
+    assert battery_line("${energy}POWER_SUPPLY_PRESENT=0") == ""
+}
+
+test "kernel battery timer takes priority over estimates" {
+    let event = "POWER_SUPPLY_STATUS=Charging\nPOWER_SUPPLY_CAPACITY=50\nPOWER_SUPPLY_TIME_TO_FULL_NOW=3900"
+    assert battery_line(event) == "BAT  50%  Charging  1h 5m to full"
+}
