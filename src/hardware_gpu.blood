@@ -1,0 +1,97 @@
+namespace bloodtop
+
+priv struct Gpu {
+    priv name: str
+    priv device: str
+    priv frequency: str = ""
+    priv temperature: str = ""
+    priv power: str = ""
+    priv busy: bool = false
+    priv vram: u64 = 0
+    priv rc6: str = ""
+    priv previous: Option<u64> = .None
+}
+
+priv fn sensor(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    (try std.num.parse_u64(text.trim())).ok()
+}
+
+priv fn first_sensor(paths: Vec<str>) -> str needs { std.sys.Fs } {
+    for path in paths {
+        if std.sys.Fs.exists(path) ?? false { return path.clone() }
+    }
+    ""
+}
+
+priv fn discover_gpus() -> Vec<Gpu> needs { std.sys.Fs } {
+    let gpus: Vec<Gpu> = []
+    let entries = std.sys.Fs.list("/sys/class/drm") ?? []
+    for entry in entries {
+        if !entry.name.starts_with("card") { continue }
+        let .Some(id) = (try std.num.parse_u64(entry.name[4..])).ok() else { continue }
+        let root = "/sys/class/drm/card$id"
+        let device = "$root/device"
+        let vendor = (std.sys.Fs.read_text("$device/vendor") ?? "").trim()
+        let name = match vendor {
+            "0x8086" => "Intel",
+            "0x1002" => "AMD",
+            "0x10de" => "NVIDIA",
+            _ => continue,
+        }
+        let gpu = Gpu { name: "GPU$id  $name", device: device.clone() }
+        gpu.busy = std.sys.Fs.exists("$device/gpu_busy_percent") ?? false
+        gpu.vram = sensor("$device/mem_info_vram_total") ?? 0
+        let monitors = std.sys.Fs.list("$device/hwmon") ?? []
+        for monitor in monitors {
+            let dir = "$device/hwmon/${monitor.name}"
+            gpu.temperature = first_sensor(["$dir/temp1_input"])
+            gpu.power = first_sensor(["$dir/power1_average", "$dir/power1_input"])
+            gpu.frequency = first_sensor(["$dir/freq1_input"])
+            break
+        }
+        if vendor == "0x8086" {
+            gpu.frequency = first_sensor(["$root/gt_act_freq_mhz", "$device/tile0/gt0/freq0/act_freq"])
+            if (sensor("$root/gt/gt0/rc6_enable") ?? 0) > 0 {
+                gpu.rc6 = first_sensor(["$root/gt/gt0/rc6_residency_ms"])
+            }
+        }
+        gpus.push(move gpu)
+    }
+    gpus
+}
+
+priv fn gpu_line(mut gpu: Gpu, elapsed: u64) -> str needs { std.sys.Fs } {
+    let out = gpu.name.clone()
+    let device = gpu.device
+    if (std.sys.Fs.read_text("$device/power/runtime_status") ?? "").trim() == "suspended" {
+        out.push("  suspended")
+        gpu.previous = .None
+        return out
+    }
+    if gpu.busy {
+        if sensor("$device/gpu_busy_percent") is .Some(load) { out.push("  $load%") }
+    } else if !gpu.rc6.is_empty() {
+        let now = sensor(gpu.rc6)
+        if now is .Some(idle) && gpu.previous is .Some(before) && idle >= before && elapsed > 0 {
+            let asleep = std.num.min(idle - before, elapsed)
+            out.push("  RC6 ${asleep * 100 / elapsed}%")
+        }
+        gpu.previous = now
+    }
+    if !gpu.frequency.is_empty() && sensor(gpu.frequency) is .Some(freq) {
+        let mhz = if gpu.frequency.ends_with("_input") { freq / 1000000 } else { freq }
+        out.push("  $mhz MHz")
+    }
+    if gpu.vram > 0 && sensor("$device/mem_info_vram_used") is .Some(used) {
+        out.push("  VRAM ${used / 1048576}/${gpu.vram / 1048576} MiB")
+    }
+    if !gpu.temperature.is_empty() && sensor(gpu.temperature) is .Some(temp) {
+        out.push("  ${temp / 1000} C")
+    }
+    if !gpu.power.is_empty() && sensor(gpu.power) is .Some(power) {
+        out.push("  ${power / 1000000}.${power / 100000 % 10} W")
+    }
+    if out == gpu.name { out.push("  sensors unavailable") }
+    out
+}

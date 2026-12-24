@@ -13,3 +13,23 @@ test "kernel battery timer takes priority over estimates" {
     let event = "POWER_SUPPLY_STATUS=Charging\nPOWER_SUPPLY_CAPACITY=50\nPOWER_SUPPLY_TIME_TO_FULL_NOW=3900"
     assert battery_line(event) == "BAT  50%  Charging  1h 5m to full"
 }
+
+test "DRM utilization, memory, temperature and power" {
+    provide { std.sys.MemFs } {
+        let dir = "/sys/class/drm/card2/device"
+        let hwmon = "$dir/hwmon/hwmon3"
+        std.sys.Fs.make_dir_all(hwmon)?
+        std.sys.write_text("$dir/vendor", "0x1002\n")?
+        std.sys.write_text("$dir/gpu_busy_percent", "90\n")?
+        std.sys.write_text("$dir/mem_info_vram_used", "1048576")?
+        std.sys.write_text("$dir/mem_info_vram_total", "4194304")?
+        std.sys.write_text("$hwmon/temp1_input", "54000")?
+        std.sys.write_text("$hwmon/power1_average", "30400000")?
+        let hw = Hardware {}
+        let lines = hardware_lines(mut hw)
+        assert lines.len() == 1
+        assert lines[0] == "GPU2  AMD  90%  VRAM 1/4 MiB  54 C  30.4 W"
+        std.sys.write_text("$dir/gpu_busy_percent", "0")?
+        assert hardware_lines(mut hw)[0].starts_with("GPU2  AMD  0%")
+    }
+}

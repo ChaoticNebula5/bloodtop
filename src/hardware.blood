@@ -45,12 +45,15 @@ priv fn battery_line(event: str) -> str {
 
 priv struct Hardware {
     priv batteries: Vec<str> = []
+    priv gpus: Vec<Gpu> = []
+    priv previous_ms: u64 = 0
     priv until_scan: u64 = 0
 }
 
 priv fn hardware_lines(mut hw: Hardware) -> Vec<str> needs { std.sys.Fs } {
     if hw.until_scan == 0 {
         hw.batteries.clear()
+        hw.gpus = discover_gpus()
         let supplies = std.sys.Fs.list("/sys/class/power_supply") ?? []
         for supply in supplies {
             let path = "/sys/class/power_supply/${supply.name}"
@@ -65,6 +68,16 @@ priv fn hardware_lines(mut hw: Hardware) -> Vec<str> needs { std.sys.Fs } {
     for path in hw.batteries {
         let line = battery_line(std.sys.Fs.read_text(path) ?? "")
         if !line.is_empty() { lines.push(move line) }
+    }
+    if !hw.gpus.is_empty() {
+        let uptime = std.sys.Fs.read_text("/proc/uptime") ?? ""
+        let seconds = std.num.parse_f64(uptime[0..(uptime.find(" ") ?? uptime.len())]) ?? 0.0
+        let now = (seconds * 1000.0).to_u64()
+        let elapsed = now - std.num.min(now, hw.previous_ms)
+        hw.previous_ms = now
+        for gpu in mut hw.gpus {
+            lines.push(gpu_line(mut gpu, elapsed))
+        }
     }
     lines
 }
