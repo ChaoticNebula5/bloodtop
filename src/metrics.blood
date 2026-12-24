@@ -126,6 +126,18 @@ priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u
     rows
 }
 
+priv fn mount_points(mounts: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let paths: Vec<str> = []
+    for line in mounts.lines_views() {
+        if !line.starts_with("/dev/") && !line.starts_with("overlay / ") { continue }
+        let fields = line.split_whitespace()
+        if fields.len() < 3 || fields[2] == "squashfs" || !seen.insert(fields[0].clone()) { continue }
+        paths.push(fields[1].replace("\\040", " "))
+    }
+    paths
+}
+
 priv fn metric_lines(prev: Sample, now: Sample, width: u64, panel: u64, index: u64) -> Vec<str> needs { std.sys.Fs, LinuxMetrics } {
     let elapsed = delta(now.time, prev.time)
     if panel == 1 { return cpu_lines(prev, now, width, index) }
@@ -144,12 +156,7 @@ priv fn metric_lines(prev: Sample, now: Sample, width: u64, panel: u64, index: u
         return device_lines(prev.interfaces, now.interfaces, elapsed, nic, false)
     }
     let rows = device_lines(prev.disks, now.disks, elapsed, index % (now.disks.len() + 1), true)
-    let mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? ""
-    for line in mounts.lines_views() {
-        if !line.starts_with("/dev/") && !line.starts_with("overlay / ") { continue }
-        let fields = line.split_whitespace()
-        if fields.len() < 2 { continue }
-        let path = fields[1].replace("\\040", " ")
+    for path in mount_points(std.sys.Fs.read_text("/proc/self/mounts") ?? "") {
         let usage = capacity(path)
         if !usage.is_empty() { rows.push("${metric_name(path)}  $usage") }
     }
