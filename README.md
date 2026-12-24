@@ -8,22 +8,24 @@ A Linux terminal monitor written in [Blood](https://github.com/anomalyco/blood).
 
 Download the Linux x86-64 archive and checksum from [Releases](https://github.com/sauryagur/bloodtop/releases). Extract the archive and run `./bloodtop`. The release binary needs glibc 2.36 or later.
 
-To build from source, install [just](https://just.systems/), Clang 16 or newer, and the standard Linux build tools.
+To install from source, install [just](https://just.systems/), Clang 16 or newer, and the standard Linux build tools.
 
 ```sh
 git clone https://github.com/sauryagur/bloodtop.git
 cd bloodtop
-just build
-./bloodtop
+just install
+bloodtop
 ```
+
+The recipe builds bloodtop and installs it at `~/.local/bin/bloodtop`, creating the directory if needed. If `~/.local/bin` is outside your `PATH`, run `~/.local/bin/bloodtop` directly or add the directory to your shell's `PATH`. Use `just build` to keep the binary in the checkout and run it with `./bloodtop`.
 
 The first build downloads Blood 0.0.21 with curl and verifies its SHA-256 checksum if Blood is missing. Set `BLOOD_CC` to use a specific Clang executable.
 
 ```sh
-./bloodtop -u 500          # refresh every 500 ms
-./bloodtop -p 2 -f nginx   # show matching processes
-./bloodtop --once          # print one snapshot and exit
-./bloodtop --help
+bloodtop -u 500          # refresh every 500 ms
+bloodtop -p 2 -f nginx   # show matching processes
+bloodtop --once          # print one snapshot and exit
+bloodtop --help
 ```
 
 Redirecting output also produces one snapshot. The process list can include command arguments. Check for sensitive values before sharing a capture.
@@ -62,6 +64,8 @@ Load a [btop](https://github.com/aristocratos/btop) theme with `./bloodtop --the
 The GPU and power panel shows a load meter, engine activity, clock speed and battery status when available. RC6 is a sleep state and never counts as GPU load. Hardware readings depend on kernel drivers and permissions. Intel render and video estimates cover readable DRM clients discovered over multiple refreshes. AMD uses sysfs and hwmon. Proprietary NVIDIA support uses a bounded call to `/usr/bin/nvidia-smi` every five samples.
 
 ## Verify
+
+[GitHub Actions CI](https://github.com/sauryagur/bloodtop/actions/workflows/ci.yml) runs on pull requests and pushes to `main`. It checks the code, builds and installs into a fresh directory, and runs the installed binary.
 
 `just check` runs the compiler, linter and tests. `just bench` alternates five live sessions per program with btop, GNU time and util-linux script. Each runs for 5.4 seconds in a 100 by 32 terminal with one-second updates. CPU time includes startup. Peak RSS covers the monitor process. The programs display different amounts of detail.
 
