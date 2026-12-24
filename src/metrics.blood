@@ -1,0 +1,112 @@
+namespace bloodtop
+
+priv fn cpu_summary() -> str needs { std.sys.Fs } {
+    let load = (std.sys.Fs.read_text("/proc/loadavg") ?? "").split_whitespace()
+    let up = std.sys.Fs.read_text("/proc/uptime") ?? ""
+    let seconds = number(up[0..(up.find(".") ?? 0)])
+    let summary = "up ${seconds / 86400}d ${seconds / 3600 % 24}h ${seconds / 60 % 60}m"
+    if load.len() >= 3 { summary.push("  load ${load[0]} ${load[1]} ${load[2]}") }
+    let info = std.sys.Fs.read_text("/proc/cpuinfo") ?? ""
+    for line in info.lines_views() {
+        if line.starts_with("cpu MHz") {
+            let fields = line.split_whitespace()
+            if fields.len() >= 4 {
+                let mhz = fields[3]
+                summary.push("  ${mhz[0..(mhz.find(".") ?? mhz.len())]} MHz")
+            }
+            break
+        }
+    }
+    for entry in (std.sys.Fs.list("/sys/class/hwmon") ?? []) {
+        let path = "/sys/class/hwmon/${entry.name}"
+        let sensor = (std.sys.Fs.read_text("$path/name") ?? "").trim()
+        if sensor == "coretemp" || sensor == "k10temp" || sensor == "zenpower" {
+            let temp = number((std.sys.Fs.read_text("$path/temp1_input") ?? "").trim())
+            if temp > 0 { summary.push("  ${temp / 1000} C") }
+            break
+        }
+    }
+    summary
+}
+
+priv fn cpu_lines(prev: Sample, now: Sample, width: u64) -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = [cpu_summary()]
+    let row = ""
+    for id in now.cores.keys_view() {
+        let .Some(core) = now.cores.lookup(id) else { continue }
+        let before = prev.cores.lookup(id) ?? core
+        let ticks = delta(core.ticks, before.ticks)
+        let used = percent(delta(ticks, delta(core.idle, before.idle)), ticks)
+        let cell = "C$id $used%"
+        if !row.is_empty() && row.len() + 2 + cell.len() > width {
+            lines.push(move row)
+            row = ""
+        }
+        if !row.is_empty() { row.push("  ") }
+        row.push(cell)
+    }
+    if !row.is_empty() { lines.push(move row) }
+    lines
+}
+
+priv fn metric_name(name: str) -> str {
+    let clean = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        clean.push_byte(if b >= 32 && b < 127 { b } else { '?' })
+    }
+    clean
+}
+
+priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u64, index: u64, disk: bool) -> Vec<str> needs { LinuxMetrics } {
+    let rows: Vec<str> = []
+    let names = now.keys_view()
+    for i in 0..names.len() {
+        if index > 0 && (index - 1) % names.len() != i { continue }
+        let name = names[i]
+        let .Some(t) = now.lookup(name) else { continue }
+        let last = prev.lookup(name) ?? t
+        let incoming = rate(t.received, last.received, elapsed)
+        let outgoing = rate(t.sent, last.sent, elapsed)
+        let label = metric_name(name)
+        if disk {
+            let busy = percent(delta(t.busy_ms, last.busy_ms), elapsed / 1000000)
+            rows.push("$label  R $incoming  W $outgoing KiB/s  $busy% busy")
+        } else {
+            rows.push("$label  ${interface_address(name)}  down $incoming  up $outgoing KiB/s")
+            if index > 0 {
+                rows.push("Total  ${t.received / 1048576} MiB down  ${t.sent / 1048576} MiB up")
+            }
+        }
+    }
+    rows
+}
+
+priv fn metric_lines(prev: Sample, now: Sample, width: u64, panel: u64, index: u64) -> Vec<str> needs { std.sys.Fs, LinuxMetrics } {
+    let elapsed = delta(now.time, prev.time)
+    if panel == 1 { return cpu_lines(prev, now, width) }
+    if panel == 2 {
+        let swap = delta(now.swap, now.swap_free)
+        return [
+            "Free ${now.free / 1024}  cache ${now.cached / 1024}  buffers ${now.buffers / 1024} MiB",
+            "Available ${now.available / 1024} MiB  swap ${swap / 1024} / ${now.swap / 1024} MiB",
+        ]
+    }
+    if panel == 3 {
+        if index == 0 {
+            return ["${now.interfaces.len()} interfaces  ${now.rx / 1048576} MiB down  ${now.tx / 1048576} MiB up"]
+        }
+        return device_lines(prev.interfaces, now.interfaces, elapsed, index, false)
+    }
+    let rows = device_lines(prev.disks, now.disks, elapsed, index, true)
+    let mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? ""
+    for line in mounts.lines_views() {
+        if !line.starts_with("/dev/") && !line.starts_with("overlay / ") { continue }
+        let fields = line.split_whitespace()
+        if fields.len() < 2 { continue }
+        let path = fields[1].replace("\\040", " ")
+        let usage = capacity(path)
+        if !usage.is_empty() { rows.push("${metric_name(path)}  $usage") }
+    }
+    rows
+}
