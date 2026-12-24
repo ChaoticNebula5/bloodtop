@@ -7,6 +7,8 @@ priv struct Dashboard {
     priv tx: u64 = 0
     priv interface: str = ""
     priv upload: History = History {}
+    priv user: History = History {}
+    priv system: History = History {}
     priv cpu: History = History {}
     priv mem: History = History {}
     priv net: History = History {}
@@ -54,6 +56,8 @@ priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u
     }
     if tick {
         record(mut dash.cpu, busy)
+        record(mut dash.user, percent(delta(now.user, prev.user), ticks))
+        record(mut dash.system, percent(delta(now.system, prev.system), ticks))
         record(mut dash.mem, mem)
         record(mut dash.net, rx)
         record(mut dash.upload, tx)
@@ -130,7 +134,7 @@ priv fn menu(cfg: Settings) -> Vec<str> {
         " 0 full   ! compact   @ processes   # system   e expand",
         " a CPU    n interface    d disk    +/- interval    Space pause",
         " c theme   g graph   m mouse   w save settings",
-        " Theme ${cfg.theme}   graph ${cfg.graph}   mouse ${cfg.mouse}   ${cfg.interval} ms",
+        " Theme ${theme_name(cfg.theme)}   graph ${cfg.graph}   mouse ${cfg.mouse}   ${cfg.interval} ms",
         " [ ] split   l move tasks left/right   u move CPU top/bottom",
         " PROCESSES",
         " Up/Down or k/j   PgUp/PgDn   Home/End   Enter details",

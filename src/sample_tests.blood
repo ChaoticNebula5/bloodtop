@@ -4,6 +4,7 @@ test "exclude guest ticks and count iowait as idle" {
     let s = Sample { time: 0 }
     cpu(mut s, "cpu  30 1 9 50 5 2 2 1 8 0\ncpu0 1 2 3\n")
     assert s.ticks == 100 && s.idle == 55
+    assert s.user == 31 && s.system == 13
 }
 
 test "memory uses available pages and network excludes loopback" {

@@ -33,7 +33,7 @@ priv fn read_settings(dir: str, slot: u64) -> Option<Settings> needs { std.sys.F
     let data = std.sys.Fs.read_text("$dir/$file.json") ?? ""
     let .Some(cfg) = (try std.json.decode<Settings>(data)).ok() else { return .None }
     if cfg.split < 30 || cfg.split > 65 || cfg.interval < 100 || cfg.interval > 60000 || cfg.panels > 63 || cfg.panels == 0 ||
-        cfg.sort > 6 || cfg.theme > 3 || cfg.graph > 2 { return .None }
+        cfg.sort > 6 || cfg.theme > 7 || cfg.graph > 2 { return .None }
     .Some(cfg)
 }
 

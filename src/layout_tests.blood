@@ -11,3 +11,25 @@ test "split layout stays within the terminal at both width limits" {
         assert text.contains("48;2;18;9;12;")
     }
 }
+
+test "network charts pair samples and mirror the upload baseline" {
+    let h = History {}
+    record(mut h, 100)
+    record(mut h, 0)
+    let b = Box { x: 1, y: 1, w: 2, h: 2 }
+    let out = ""
+    chart(mut out, b, h, palette(0), 100, 0, "download")
+    assert out.contains("⣀⣇") && out.ends_with("⠀⡇")
+    out.clear()
+    chart(mut out, b, h, palette(0), 100, 0, "upload")
+    assert out.contains("⠉⡏") && out.ends_with("⠀⡇")
+    assert out.starts_with("\x1b[1;1H")
+}
+
+test "GPU load and engine details occupy separate rows" {
+    let out = ""
+    let rows: Vec<str> = ["BAT  95%  Charging", "GPU0  Intel  render 25%  video 7%  RC6 68%  600 MHz"]
+    device_box(mut out, Box { x: 1, y: 1, w: 54, h: 5 }, rows, palette(0))
+    assert out.contains("25%") && out.contains("video 7%   RC6 68%   600 MHz")
+    assert out.contains("\x1b[4;3H")
+}
