@@ -25,3 +25,11 @@ test "network charts pair samples and mirror the upload baseline" {
     assert out.contains("⠉⡏") && out.ends_with("⠀⡇")
     assert out.starts_with("\x1b[1;1H")
 }
+
+test "GPU load and engine details occupy separate rows" {
+    let out = ""
+    let rows: Vec<str> = ["BAT  95%  Charging", "GPU0  Intel  render 25%  video 7%  RC6 68%  600 MHz"]
+    device_box(mut out, Box { x: 1, y: 1, w: 54, h: 5 }, rows, palette(0))
+    assert out.contains("25%") && out.contains("video 7%   RC6 68%   600 MHz")
+    assert out.contains("\x1b[4;3H")
+}

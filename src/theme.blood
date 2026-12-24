@@ -44,6 +44,7 @@ priv fn blood_palette() -> Palette {
     })
     p.borders.insert("mem", "\x1b[38;2;206;93;69m")
     p.borders.insert("net", "\x1b[38;2;184;71;128m")
+    p.borders.insert("gpu", "\x1b[38;2;212;77;126m")
     p.borders.insert("proc", "\x1b[38;2;204;47;85m")
     p.ramps.insert("cpu", Gradient { start: [255, 74, 97], middle: .Some([255, 116, 91]), end: [255, 207, 152] })
     p.ramps.insert("used", Gradient { start: [211, 47, 72], end: [255, 154, 96] })

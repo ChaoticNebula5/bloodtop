@@ -165,6 +165,51 @@ priv fn task_box(mut out: str, b: Box, dash: Dashboard, mut v: View, p: Palette)
     }
 }
 
+priv fn device_box(mut out: str, b: Box, lines: Vec<str>, p: Palette) {
+    outline(mut out, b, p, " 6 GPU  |  POWER ", "gpu")
+    let y = b.y + 1
+    let devices = std.num.min(lines.len(), b.h - 2)
+    for line in lines {
+        if y >= b.y + b.h - 1 { break }
+        let parts = line.trim().split("  ")
+        devices -= 1
+        if parts.len() < 2 || !parts[0].starts_with("GPU") {
+            put(mut out, b.x + 2, y, p.muted, fit(line.trim(), b.w - 4))
+            y += 1
+            continue
+        }
+        let name = "${parts[0]}  ${parts[1]}"
+        put(mut out, b.x + 2, y, p.title, fit(name, 17))
+        let detail = ""
+        let load: Option<u64> = .None
+        for i in 2..parts.len() {
+            let field = parts[i]
+            if i == 2 && field.ends_with("%") {
+                let begin = if field.starts_with("render ") { 7u64 } else { 0u64 }
+                load = (try std.num.parse_u64(field[begin..field.len() - 1])).ok()
+                if load.is_some() { continue }
+            }
+            if !detail.is_empty() { detail.push("   ") }
+            detail.push(field)
+        }
+        let room = y + 1 + devices < b.y + b.h - 1
+        if load is .Some(value) {
+            let level = std.num.min(value, 100)
+            let width = if room { b.w - 29 } else { 9 }
+            bar(mut out, b.x + 20, y, width, level, p, "gpu")
+            put(mut out, b.x + 21 + width, y, p.text, "$level%")
+        } else {
+            put(mut out, b.x + 20, y, p.muted, "Load unavailable")
+        }
+        if !detail.is_empty() {
+            if room { y += 1 }
+            let offset = if room { 2u64 } else { 37u64 }
+            put(mut out, b.x + offset, y, p.text, fit(detail, b.w - offset - 2))
+        }
+        y += 1
+    }
+}
+
 priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64, p: Palette) -> str needs { std.sys.Fs } {
     let out = ""
     v.bottom = height
@@ -176,9 +221,18 @@ priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height
     let tasks = if v.cfg.mirrored { 1 } else { side + 1 }
     let cpu_y = if v.cfg.cpu_bottom { lower + 1 } else { 1 }
     cpu_box(mut out, Box { x: 1, y: cpu_y, w: width, h: top }, dash, v, p)
-    task_box(mut out, Box { x: tasks, y: start, w: width - side, h: lower }, dash, mut v, p)
-    let hw = if dash.panels.len() > 4 { std.num.min(dash.panels[4].len(), delta(lower, 16)) } else { 0 }
-    let space = lower - hw
+    let task_width = width - side
+    let hw = if dash.panels.len() > 4 { std.num.min(lower - 6, dash.panels[4].len() * 2 + 2) } else { 0 }
+    if hw > 0 {
+        let rows = dash.panels[4]
+        let size = rows.len() + 2
+        for line in rows { if line.trim().starts_with("GPU") { size += 1 } }
+        size = std.num.min(hw, size)
+        device_box(mut out, Box { x: tasks, y: start, w: task_width, h: size }, rows, p)
+        hw = size
+    }
+    task_box(mut out, Box { x: tasks, y: start + hw, w: task_width, h: lower - hw }, dash, mut v, p)
+    let space = lower
     let mem = std.num.clamp(space / 3, 5, 9)
     let disk = std.num.min(space - mem - 5, std.num.max(5, dash.panels[3].len() + 2))
     let net = space - mem - disk
@@ -209,18 +263,6 @@ priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height
         let area = Box { x: x + 2, y: pos, w: side - 24, h: if i == 0 { half } else { net - 2 - detail - half } }
         if i == 0 { chart(mut out, area, dash.net, p, 1, v.cfg.graph, "download") }
         else { chart(mut out, area, dash.upload, p, 1, v.cfg.graph, "upload") }
-    }
-    for i in 0..hw {
-        let line = fit(dash.panels[4][i].trim(), side - 2)
-        put(mut out, x, at + net + i, p.text, " ")
-        let end = line.find("%") ?? line.len()
-        if line.starts_with("GPU") && end < line.len() && !line[0..end].contains("RC6") {
-            let start = end
-            while start > 0 && line.byte(start - 1) != ' ' { start -= 1 }
-            tint(mut out, ramp(p, "gpu"), number(line[start..end]))
-        }
-        out.push(line)
-        out.push(std.text.repeat(" ", side - 1 - line.len()))
     }
     let footer = fit(prompt(v), width)
     put(mut out, 1, height, p.title, footer)
