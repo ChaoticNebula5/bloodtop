@@ -16,3 +16,15 @@ test "reject malformed colors and escape sequences" {
     assert parse_theme("theme[main_fg]=\"2 256 1\"") is .None
     assert parse_theme("theme[main_fg]=\"1 0 0\x1b[2J\"") is .None
 }
+
+test "import independent gradients with optional midpoint and end" {
+    let data = "theme[main_fg]=#ff\ntheme[cpu_start]=#00\ntheme[cpu_end]=#ff\ntheme[used_start]=#ee\ntheme[upload_start]=#000000\ntheme[upload_mid]=#ff0000\ntheme[upload_end]=#ffffff"
+    let p = parse_theme(data) ?? palette(0)
+    for i in 0..101 {
+        assert shade(ramp(p, "process"), i)[1] == (255 * i / 100).to_i32()
+        assert shade(ramp(p, "used"), i)[2] == 238
+        let rgb = shade(ramp(p, "upload"), i)
+        assert rgb[0] == (255 * std.num.min(50u64, i) / 50).to_i32()
+        assert rgb[1] == (255 * delta(i, 50) / 50).to_i32()
+    }
+}

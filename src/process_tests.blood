@@ -16,7 +16,8 @@ test "commands target the selected process in each sort order" {
         assert t is .Some(_)
         if t is .Some(target) { assert target.pid == expected[sort] }
     }
-    let rows = provide { std.sys.SystemFs } { process_lines(ps, 80, 2, 2, 2, true, false, "", false) }
+    let loads: Vec<u64> = []
+    let rows = provide { std.sys.SystemFs } { process_lines(mut loads, ps, 80, 2, 2, 2, true, false, "", false) }
     assert rows.len() == 2 && rows[1].starts_with(">") && rows[1].contains("init")
     assert process_count(ps, "ALICE", false) == 1
     assert process_count(ps, "missing", false) == 0

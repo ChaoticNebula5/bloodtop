@@ -16,7 +16,11 @@ priv struct Dashboard {
     priv ps: Processes = Processes {}
 }
 
-priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u64, tick: bool) needs { std.sys.Fs, std.sys.Process, LinuxMetrics } {
+priv fn split_layout(v: View, width: u64, height: u64) -> bool {
+    width >= 88 && height >= 25 && v.cfg.expanded && v.cfg.graph != 2 && v.cfg.panels & 31 == 31
+}
+
+priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u64, height: u64, tick: bool) needs { std.sys.Fs, std.sys.Process, LinuxMetrics } {
     let elapsed = delta(now.time, prev.time)
     let ticks = delta(now.ticks, prev.ticks)
     let busy = percent(delta(ticks, delta(now.idle, prev.idle)), ticks)
@@ -55,23 +59,33 @@ priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u
         record(mut dash.upload, tx)
         record(mut dash.disk, read + written)
     }
+    let split = split_layout(v, width, height)
     let span = std.num.min(80, delta(width, 52))
     let style = v.cfg.graph
     dash.panels.clear()
     for i in 1..5 {
         if !visible(v.cfg, i) { continue }
+        if split && i <= 2 {
+            let lines: Vec<str> = [""]
+            if i == 1 {
+                if v.core % (now.cores.len() + 1) == 0 { lines.push(cpu_summary("")) }
+                else { for line in cpu_lines(prev, now, width, v.core) { lines.push(line.clone()) } }
+            }
+            dash.panels.push(move lines)
+            continue
+        }
         let label = match i {
             1 => "CPU   $busy%",
             2 => "MEM   $mem%   ${used / 1024} / ${now.total / 1024} MiB",
             3 => "NET   $rx KiB/s down   $tx KiB/s up",
             _ => "DISK  $read KiB/s read   $written KiB/s write",
         }
-        let trace = match i {
+        let trace = if split { "" } else { match i {
             1 => graph(dash.cpu, span, style, 100),
             2 => graph(dash.mem, span, style, 100),
             3 => graph(dash.net, span, style, 1),
             _ => graph(dash.disk, span, style, 1),
-        }
+        } }
         let title = " $i  "
         title.push_pad_end(label, 44, std.text.Char(' '))
         title.push(" $trace")
@@ -142,10 +156,18 @@ priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: b
 }
 
 priv fn frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64, live: bool) -> str needs { std.sys.Fs } {
-    let colors = v.custom.clone() ?? palette(v.cfg.theme)
+    let custom = std.mem.replace(mut v.custom, Option<Palette>.None)
+    let text = match custom {
+        .Some(colors) => render(mut v, dash, now, width, height, live, colors),
+        .None => render(mut v, dash, now, width, height, live, palette(v.cfg.theme)),
+    }
+    v.custom = move custom
+    text
+}
+
+priv fn render(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64, live: bool, colors: Palette) -> str needs { std.sys.Fs } {
     v.task_right = 0
-    if live && width >= 88 && height >= 25 && v.cfg.expanded && v.cfg.graph != 2 &&
-        v.cfg.panels & 31 == 31 && !(v.mode is .Menu) {
+    if live && split_layout(v, width, height) && !(v.mode is .Menu) {
         return wide_frame(mut v, dash, now, width, height, colors)
     }
     let accent = colors.title
@@ -183,7 +205,8 @@ priv fn frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64
             v.selected = std.num.min(v.selected, delta(count, 1))
             v.first_row = row
             v.page = height - row - 1
-            let lines = process_lines(dash.ps, width, height - row, v.selected, v.cfg.sort, v.cfg.reverse, v.cfg.tree, v.filter, v.detail)
+            let loads: Vec<u64> = []
+            let lines = process_lines(mut loads, dash.ps, width, height - row, v.selected, v.cfg.sort, v.cfg.reverse, v.cfg.tree, v.filter, v.detail)
             for line in lines {
                 if row >= height { break }
                 let color = if row == v.first_row { accent } else if line.starts_with(">") { colors.selected } else { colors.text }

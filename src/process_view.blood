@@ -100,7 +100,7 @@ priv fn process_details(p: Process, uptime: u64, width: u64) -> Vec<str> needs {
     lines
 }
 
-priv fn process_lines(ps: Processes, width: u64, height: u64, selected: u64, sort: u64, reverse: bool, tree: bool, filter: str, detail: bool) -> Vec<str> needs { std.sys.Fs } {
+priv fn process_lines(mut loads: Vec<u64>, ps: Processes, width: u64, height: u64, selected: u64, sort: u64, reverse: bool, tree: bool, filter: str, detail: bool) -> Vec<str> needs { std.sys.Fs } {
     if width == 0 || height == 0 { return [] }
     let rows = process_rows(ps, sort, reverse, tree, filter)
     if rows.is_empty() { return ["No matching processes"] }
@@ -118,6 +118,7 @@ priv fn process_lines(ps: Processes, width: u64, height: u64, selected: u64, sor
     for i in start..std.num.min(rows.len(), start + height - 1) {
         let row = rows[i]
         let p = ps.rows[row.index]
+        loads.push(p.cpu)
         let line = if i == active { ">" } else { " " }
         line.push_u64_pad_start(p.pid, 7, fill)
         line.push(" ${p.state}")

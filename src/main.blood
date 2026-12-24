@@ -5,13 +5,14 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
     std.os.Libc, LinuxMetrics, ProcessControl
 } fails { std.sys.IoError, std.Malformed } {
     let dash = Dashboard {}
+    defer { close_stats(mut dash.ps) }
     let prev = sample()?
     if visible(v.cfg, 5) { refresh(mut dash.ps) }
     std.sys.Clock.sleep(std.time.millis(50))
     let now = sample()?
     if visible(v.cfg, 5) { refresh(mut dash.ps) }
     if !live {
-        update(mut dash, prev, now, v, 110, true)
+        update(mut dash, prev, now, v, 110, 0, true)
         std.sys.Stdio.write_out(frame(mut v, dash, now, 110, 36, false))?
         return 0
     }
@@ -26,6 +27,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
     let tick = true
     let redraw = true
     let width: u64 = 0
+    let height: u64 = 0
     let mouse = false
     loop {
         let fd = std.os.from_raw(1)
@@ -40,9 +42,10 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
         if ws.cols < 64 || ws.rows < 12 {
             std.sys.Stdio.write_out("\x1b[H\x1b[JResize to 64x12")?
         } else {
-            if tick || redraw || width != ws.cols.to_u64() {
+            if tick || redraw || width != ws.cols.to_u64() || height != ws.rows.to_u64() {
+                height = ws.rows.to_u64()
                 width = ws.cols.to_u64()
-                update(mut dash, prev, now, v, width, tick)
+                update(mut dash, prev, now, v, width, height, tick)
             }
             std.sys.Stdio.write_out(frame(mut v, dash, now, width, ws.rows.to_u64(), true))?
         }
@@ -57,6 +60,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
                 let key = if raw.starts_with("\x1b[<") { mouse_key(mut v, raw) } else { raw.clone() }
                 if key.is_empty() { continue }
                 if handle(mut v, mut dash.ps, key, dir) { return 0 }
+                if !visible(v.cfg, 5) { close_stats(mut dash.ps) }
                 if "0123456789!@#engad".contains(key) { redraw = true }
             }
         }
@@ -110,7 +114,7 @@ pub fn main() -> u8 needs {
                 i += 1
             },
             "-h" | "--help" => { std.sys.Stdio.write_out(usage())?; return 0 },
-            "-v" | "--version" => { std.sys.Stdio.write_out("bloodtop 0.3.0\n")?; return 0 },
+            "-v" | "--version" => { std.sys.Stdio.write_out("bloodtop 0.4.0\n")?; return 0 },
             "--no-mouse" => v.cfg.mouse = false,
             "-t" | "--tty_on" => { v.custom = .None; v.cfg.graph = 2; v.cfg.theme = 3 },
             "--low-color" | "-lc" => { v.custom = .None; v.cfg.theme = 3 },
