@@ -95,7 +95,7 @@ priv fn menu(cfg: Settings) -> Vec<str> {
 }
 
 priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: bool) {
-    if live { out.push("\x1b[${row};1H$color") }
+    if live { out.push("\x1b[${row};1H\x1b[K$color") }
     let limit = if text.len() <= width { text.len() } else {
         let n: u64 = 0
         let end: u64 = 0
@@ -107,7 +107,7 @@ priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: b
         end
     }
     out.push(text[0..limit])
-    if live { out.push("\x1b[0m"); if limit < width { out.push("\x1b[K") } } else { out.push("\n") }
+    if live { out.push("\x1b[0m") } else { out.push("\n") }
 }
 
 priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool) -> str needs { std.sys.Fs } {
@@ -120,6 +120,8 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
     let header = " bloodtop   $state    $sort $order $tree   ${v.filter}"
     if live { header.push(std.text.repeat(" ", delta(width, header.len()))) }
     paint(mut out, 1, header, width, "\x1b[7m", live)
+    v.bottom = height
+    v.first_row = 0
     let row: u64 = 2
     if v.mode is .Menu {
         for line in menu(v.cfg) {
@@ -129,7 +131,7 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
         }
     } else {
         let tasks = visible(v.cfg, 5)
-        let budget = if tasks { height - 5 } else { height - 2 }
+        let budget = if tasks { height - std.num.min(10, height - 7) } else { height - 2 }
         let extra = delta(budget, dash.panels.len())
         for panel in dash.panels {
             for i in 0..panel.len() {
