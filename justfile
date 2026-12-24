@@ -63,3 +63,6 @@ bench: build
             cat "$tmp/time"
         done
     done
+
+install: build
+  install bloodtop ~/.local/bin/
