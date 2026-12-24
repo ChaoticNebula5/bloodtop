@@ -30,6 +30,9 @@ test "DRM utilization, memory, temperature and power" {
         assert lines.len() == 1
         assert lines[0] == "GPU2  AMD  90%  VRAM 1/4 MiB  54 C  30.4 W"
         std.sys.write_text("$dir/gpu_busy_percent", "0")?
+        hw.until_scan = 0
+        std.sys.write_text("$dir/mem_busy_percent", "24")?
+        assert hardware_lines(mut hw)[0].contains("memory 24%")
         assert hardware_lines(mut hw)[0].starts_with("GPU2  AMD  0%")
     }
 }
@@ -38,4 +41,23 @@ test "NVIDIA output omits unavailable sensors and invalid rows" {
     let lines = nvidia_rows("0, 37, 128, 8192, 56, 41.50, [N/A], 2\ninvalid\n")
     assert lines.len() == 1
     assert lines[0] == "GPU  NVIDIA 0  37%  128 MiB used  8192 MiB total  56 C  41 W  2% dec"
+}
+
+test "DRM engine time is counted once per visible client and normalized by video capacity" {
+    let a = Map.new<u64, DrmClient>()
+    let b = Map.new<u64, DrmClient>()
+    let pci = "0000:00:02.0"
+    let prefix = "drm-pdev:\t$pci\ndrm-client-id:\t23\ndrm-engine-capacity-video:\t2\n"
+    let first = "${prefix}drm-engine-render:\t100 ns\ndrm-engine-video:\t0 ns\n"
+    let second = "${prefix}drm-engine-render:\t50000100 ns\ndrm-engine-video:\t40000000 ns\n"
+    drm_client(mut a, pci, "10", first)
+    drm_client(mut b, pci, "11", second)
+    drm_client(mut b, pci, "12", second)
+    assert b.len() == 1
+    assert engine_load(a, b, 100) == "  render 50%  video 20%"
+    assert engine_load(b, a, 100) == ""
+    assert engine_load(a, b, 0) == ""
+    let foreign = Map.new<u64, DrmClient>()
+    drm_client(mut foreign, "0000:01:00.0", "1", second)
+    assert foreign.is_empty()
 }

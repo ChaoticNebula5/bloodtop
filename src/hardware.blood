@@ -55,7 +55,18 @@ priv struct Hardware {
 priv fn hardware_lines(mut hw: Hardware) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     if hw.until_scan == 0 {
         hw.batteries.clear()
-        hw.gpus = discover_gpus()
+        let devices = discover_gpus()
+        for gpu in mut devices {
+            if gpu.intel.pci.is_empty() { continue }
+            for old in mut hw.gpus {
+                if old.intel.pci == gpu.intel.pci {
+                    gpu.intel = std.mem.replace(mut old.intel, Intel {})
+                    gpu.previous = old.previous
+                    break
+                }
+            }
+        }
+        hw.gpus = move devices
         hw.nvidia = std.sys.Fs.exists("/proc/driver/nvidia/version") ?? false
         hw.cached_nvidia.clear()
         let supplies = std.sys.Fs.list("/sys/class/power_supply") ?? []

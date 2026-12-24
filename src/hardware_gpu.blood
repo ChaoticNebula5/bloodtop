@@ -7,9 +7,11 @@ priv struct Gpu {
     priv temperature: str = ""
     priv power: str = ""
     priv busy: bool = false
+    priv memory_busy: bool = false
     priv vram: u64 = 0
     priv rc6: str = ""
     priv previous: Option<u64> = .None
+    priv intel: Intel = Intel {}
 }
 
 priv fn sensor(path: str) -> Option<u64> needs { std.sys.Fs } {
@@ -41,6 +43,7 @@ priv fn discover_gpus() -> Vec<Gpu> needs { std.sys.Fs } {
         }
         let gpu = Gpu { name: "GPU$id  $name", device: device.clone() }
         gpu.busy = std.sys.Fs.exists("$device/gpu_busy_percent") ?? false
+        gpu.memory_busy = std.sys.Fs.exists("$device/mem_busy_percent") ?? false
         gpu.vram = sensor("$device/mem_info_vram_total") ?? 0
         let monitors = std.sys.Fs.list("$device/hwmon") ?? []
         for monitor in monitors {
@@ -51,6 +54,10 @@ priv fn discover_gpus() -> Vec<Gpu> needs { std.sys.Fs } {
             break
         }
         if vendor == "0x8086" {
+            let event = std.sys.Fs.read_text("$device/uevent") ?? ""
+            for line in event.lines_views() {
+                if line.starts_with("PCI_SLOT_NAME=") { gpu.intel.pci = line[14..].clone() }
+            }
             gpu.frequency = first_sensor(["$root/gt_act_freq_mhz", "$device/tile0/gt0/freq0/act_freq"])
             if (sensor("$root/gt/gt0/rc6_enable") ?? 0) > 0 {
                 gpu.rc6 = first_sensor(["$root/gt/gt0/rc6_residency_ms"])
@@ -64,6 +71,7 @@ priv fn discover_gpus() -> Vec<Gpu> needs { std.sys.Fs } {
 priv fn gpu_line(mut gpu: Gpu, elapsed: u64) -> str needs { std.sys.Fs } {
     let out = gpu.name.clone()
     let device = gpu.device
+    if !gpu.busy && !gpu.intel.pci.is_empty() { out.push(intel_load(mut gpu.intel, elapsed)) }
     if (std.sys.Fs.read_text("$device/power/runtime_status") ?? "").trim() == "suspended" {
         out.push("  suspended")
         gpu.previous = .None
@@ -85,6 +93,9 @@ priv fn gpu_line(mut gpu: Gpu, elapsed: u64) -> str needs { std.sys.Fs } {
     }
     if gpu.vram > 0 && sensor("$device/mem_info_vram_used") is .Some(used) {
         out.push("  VRAM ${used / 1048576}/${gpu.vram / 1048576} MiB")
+    }
+    if gpu.memory_busy && sensor("$device/mem_busy_percent") is .Some(load) {
+        out.push("  memory $load%")
     }
     if !gpu.temperature.is_empty() && sensor(gpu.temperature) is .Some(temp) {
         out.push("  ${temp / 1000} C")

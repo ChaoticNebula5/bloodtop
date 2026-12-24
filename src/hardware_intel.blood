@@ -1,0 +1,77 @@
+namespace bloodtop
+
+priv struct DrmClient {
+    priv path: str
+    priv render: u64
+    priv video: u64
+    priv capacity: u64 = 1
+}
+
+priv struct Intel {
+    priv pci: str = ""
+    priv pending: Vec<u64> = []
+    priv clients: Map<u64, DrmClient> = Map.new()
+}
+
+priv fn drm_counter(text: str, key: str) -> Option<u64> {
+    let pos = text.find(key) ?? text.len()
+    if pos == text.len() { return .None }
+    let at = pos + key.len()
+    while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+    (try std.bytes.parse_u64(text, 10, mut at)).ok()
+}
+
+priv fn drm_client(mut clients: Map<u64, DrmClient>, pci: str, path: str, text: str) {
+    if !text.contains(pci) { return }
+    let .Some(id) = drm_counter(text, "drm-client-id:") else { return }
+    if clients.contains(id) { return }
+    let .Some(render) = drm_counter(text, "drm-engine-render:") else { return }
+    let video = drm_counter(text, "drm-engine-video:") ?? 0
+    let capacity = drm_counter(text, "drm-engine-capacity-video:") ?? 1
+    clients.insert(id, DrmClient { path: path.clone(), render, video, capacity })
+}
+
+priv fn engine_load(before: Map<u64, DrmClient>, now: Map<u64, DrmClient>, ms: u64) -> str {
+    if ms == 0 { return "" }
+    let render: u64 = 0
+    let video: u64 = 0
+    let capacity: u64 = 0
+    for id in now.keys_view() {
+        let .Some(prev) = before.get_view(id) else { continue }
+        let .Some(next) = now.get_view(id) else { continue }
+        if next.render < prev.render || next.video < prev.video { continue }
+        render += next.render - prev.render
+        video += next.video - prev.video
+        capacity = std.num.max(capacity, next.capacity)
+    }
+    if capacity == 0 { return "" }
+    let load = std.num.min(100, render / ms / 10000)
+    let media = std.num.min(100, video / ms / 10000 / capacity)
+    "  render $load%  video $media%"
+}
+
+priv fn intel_load(mut intel: Intel, ms: u64) -> str needs { std.sys.Fs } {
+    if intel.pending.is_empty() {
+        for entry in (std.sys.Fs.list("/proc") ?? []) {
+            let pid = std.num.parse_u64(entry.name) ?? 0
+            if pid > 0 { intel.pending.push(pid) }
+        }
+    }
+    let clients = Map.new<u64, DrmClient>()
+    for id in intel.clients.keys_view() {
+        let .Some(c) = intel.clients.get_view(id) else { continue }
+        drm_client(mut clients, intel.pci, c.path, std.sys.Fs.read_text(c.path) ?? "")
+    }
+    for _ in 0..12 {
+        let pid = intel.pending.pop() ?? break
+        for fd in (std.sys.Fs.list("/proc/$pid/fd") ?? []) {
+            let device = std.sys.Fs.read_link("/proc/$pid/fd/${fd.name}") ?? ""
+            if !device.starts_with("/dev/dri/") { continue }
+            let path = "/proc/$pid/fdinfo/${fd.name}"
+            drm_client(mut clients, intel.pci, path, std.sys.Fs.read_text(path) ?? "")
+        }
+    }
+    let line = engine_load(intel.clients, clients, ms)
+    intel.clients = move clients
+    line
+}
