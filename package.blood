@@ -3,5 +3,5 @@ Package {
     toolchain: "0.0.21"
     src: "src"
     entry: "bloodtop.main"
-    ffi: .Some { value: Ffi { symbols: [] } }
+    ffi: .Some { value: Ffi { symbols: ["statvfs", "socket", "ioctl", "close", "pidfd_open", "pidfd_send_signal", "setpriority"] } }
 }

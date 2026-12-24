@@ -1,38 +1,94 @@
 namespace bloodtop
 
 priv struct Process {
-    priv pid: u64,
-    priv name: str,
-    priv rss: u64,
-    priv state: str,
+    priv pid: u64
+    priv name: str
+    priv rss: u64
+    priv state: str
+    priv parent: u64 = 0
+    priv ticks: u64 = 0
+    priv started: u64 = 0
+    priv threads: u64 = 0
+    priv nice: i64 = 0
+    priv cpu: u64 = 0
+    priv user: str = ""
+    priv command: str = ""
+}
+
+priv struct Processes {
+    priv rows: Vec<Process> = []
+    priv index: Map<u64, u64> = Map.new()
+    priv users: Map<u64, str> = Map.new()
+    priv folded: Map<u64, u64> = Map.new()
+    priv time: u64 = 0
+    priv uptime: u64 = 0
+}
+
+priv fn process_text(data: [u8]) -> str {
+    let text = ""
+    for byte in data {
+        text.push_byte(if byte == 0 { ' ' } else if byte >= 32 && byte < 127 { byte } else { '?' })
+    }
+    text
 }
 
 priv fn process_stat(pid: u64, data: [u8], floor: u64) -> Option<Process> {
     let start = std.bytes.find_byte_opt(data, '(')?
     let end = std.bytes.rfind_byte(data, ')')?
     if start >= end || end + 3 >= data.len { return .None }
+    let p = Process {
+        pid, name: process_text(data[start + 1..end]), rss: 0,
+        state: process_text(data[end + 2..end + 3]),
+    }
     let at = end + 2
-    for _ in 3..24 {
+    for field in 4..=24 {
         let space = std.bytes.find_byte(data, at, data.len, ' ')
         if space == data.len { return .None }
         at = space + 1
+        match field {
+            4 => p.parent = std.bytes.parse_u64(data, 10, mut at) ?? 0,
+            14 | 15 => p.ticks += std.bytes.parse_u64(data, 10, mut at) ?? 0,
+            19 => p.nice = std.bytes.parse_i64(data, 10, mut at) ?? 0,
+            20 => p.threads = std.bytes.parse_u64(data, 10, mut at) ?? 0,
+            22 => p.started = std.bytes.parse_u64(data, 10, mut at) ?? 0,
+            24 => p.rss = (std.bytes.parse_u64(data, 10, mut at) ?? 0) * 4,
+            _ => (),
+        }
     }
-    let pages = std.bytes.parse_u64(data, 10, mut at) ?? 0
-    let rss = pages * 4
-    if rss == 0 || rss < floor { return .None }
-    let name = ""
-    for byte in data[start + 1..end] {
-        name.push_byte(if byte >= 32 && byte < 127 { byte } else { '?' })
-    }
-    let state = ""
-    let code = data[end + 2]
-    state.push_byte(if code >= 32 && code < 127 { code } else { '?' })
-    .Some(Process { pid, name, rss, state })
+    if p.rss < floor { return .None }
+    .Some(move p)
 }
 
-priv fn processes(limit: u64) -> Vec<Process> needs { std.sys.Fs } {
-    let top: Vec<Process> = []
-    if limit == 0 { return top }
+priv fn process_user(pid: u64, users: Map<u64, str>) -> str needs { std.sys.Fs } {
+    let status = std.sys.Fs.read("/proc/$pid/status") ?? []
+    let at = std.bytes.find(status, 0, status.len(), b"\nUid:")
+    if at + 6 >= status.len() { return "?" }
+    at += 6
+    let uid = std.bytes.parse_u64(status, 10, mut at) ?? 0
+    users.lookup(uid) ?? "$uid"
+}
+
+priv fn process_command(pid: u64) -> str needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded("/proc/$pid/cmdline", 8192) ?? std.bytes.Bytes.new()
+    process_text(data.view_of()[0..std.num.min(data.len(), 512)]).trim()
+}
+
+priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock } {
+    if ps.users.is_empty() {
+        let users = std.sys.Fs.read_text("/etc/passwd") ?? ""
+        for line in users.lines() {
+            let fields = line.split(":")
+            if fields.len() < 3 { continue }
+            let uid = std.num.parse_u64(fields[2]) ?? 0
+            ps.users.insert(uid, process_text(fields[0]))
+        }
+    }
+    let uptime = std.sys.Fs.read("/proc/uptime") ?? []
+    let at: u64 = 0
+    ps.uptime = std.bytes.parse_u64(uptime, 10, mut at) ?? 0
+    let time = std.sys.Clock.now()
+    let rows: Vec<Process> = []
+    let index = Map.new<u64, u64>()
     let entries = std.sys.Fs.list("/proc") ?? []
     let buf = std.bytes.Bytes.with_capacity(1024)
     for entry in entries {
@@ -40,10 +96,25 @@ priv fn processes(limit: u64) -> Vec<Process> needs { std.sys.Fs } {
         if pid == 0 { continue }
         buf.clear()
         std.sys.Fs.read_into("/proc/$pid/stat", mut buf) catch { std.sys.IoError { .. } => continue }
-        let floor = if top.len() == limit { top[limit - 1].rss } else { 0 }
-        if process_stat(pid, buf.view_of(), floor) is .Some(row) {
-            top.insert_top_k(move row, limit) { a, b => a.rss > b.rss || (a.rss == b.rss && a.pid < b.pid) }
+        let .Some(p) = process_stat(pid, buf.view_of(), 0) else { continue }
+        if ps.index.lookup(pid) is .Some(i) {
+            let old = ps.rows[i]
+            if old.started == p.started && old.name == p.name {
+                if time > ps.time && p.ticks >= old.ticks {
+                    p.cpu = (p.ticks - old.ticks) * 1000000000 / (time - ps.time)
+                }
+                p.user = old.user.clone()
+                p.command = old.command.clone()
+            }
         }
+        if p.user.is_empty() {
+            p.user = process_user(pid, ps.users)
+            p.command = process_command(pid)
+        }
+        index.insert(pid, rows.len())
+        rows.push(move p)
     }
-    top
+    ps.rows = move rows
+    ps.index = move index
+    ps.time = time
 }
