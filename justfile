@@ -48,12 +48,18 @@ bench: build
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     export XDG_CONFIG_HOME="$tmp" TERM=xterm-256color
+    mkdir -p "$tmp/btop"
+    printf 'proc_sorting = "cpu direct"\nshown_boxes = "cpu mem net proc"\n' > "$tmp/btop/btop.conf"
+    if ! type -P time >/dev/null && command -v apt-get >/dev/null; then
+        (cd "$tmp" && apt-get download time && dpkg-deb -x time_*.deb .)
+        export PATH="$tmp/usr/bin:$PATH"
+    fi
     for round in {1..5}; do
         for app in 'btop -u 1000' ./bloodtop; do
             echo "$round $app"
-            (sleep 2.4; printf q) | script -qec "stty rows 32 cols 100; env time -o '$tmp/time' -f '%U user %S system %M KiB peak' $app" /dev/null > "$tmp/out"
+            (sleep 5.4; printf q) | script -qec "stty rows 32 cols 100; env time -o '$tmp/time' -f '%U user %S system %M KiB peak' $app" /dev/null > "$tmp/out"
             grep -aiq 'pid' "$tmp/out"
-            test "$(grep -ao 'CPU' "$tmp/out" | wc -l)" -ge 3
+            test "$(grep -ao 'CPU' "$tmp/out" | wc -l)" -ge 6
             cat "$tmp/time"
         done
     done
