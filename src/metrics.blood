@@ -1,13 +1,19 @@
 namespace bloodtop
 
-priv fn cpu_summary() -> str needs { std.sys.Fs } {
+priv fn cpu_summary(selected: str) -> str needs { std.sys.Fs } {
     let load = (std.sys.Fs.read_text("/proc/loadavg") ?? "").split_whitespace()
     let up = std.sys.Fs.read_text("/proc/uptime") ?? ""
     let seconds = number(up[0..(up.find(".") ?? 0)])
     let summary = "up ${seconds / 86400}d ${seconds / 3600 % 24}h ${seconds / 60 % 60}m"
     if load.len() >= 3 { summary.push("  load ${load[0]} ${load[1]} ${load[2]}") }
     let info = std.sys.Fs.read_text("/proc/cpuinfo") ?? ""
+    let active = selected.is_empty()
     for line in info.lines_views() {
+        if !selected.is_empty() && line.starts_with("processor") {
+            let fields = line.split_whitespace()
+            active = fields.len() >= 3 && fields[2] == selected
+        }
+        if !active { continue }
         if line.starts_with("cpu MHz") {
             let fields = line.split_whitespace()
             if fields.len() >= 4 {
@@ -29,14 +35,24 @@ priv fn cpu_summary() -> str needs { std.sys.Fs } {
     summary
 }
 
-priv fn cpu_lines(prev: Sample, now: Sample, width: u64) -> Vec<str> needs { std.sys.Fs } {
-    let lines: Vec<str> = [cpu_summary()]
+priv fn cpu_lines(prev: Sample, now: Sample, width: u64, index: u64) -> Vec<str> needs { std.sys.Fs } {
+    let focus = index % (now.cores.len() + 1)
+    let selected = if focus == 0 { "" } else { now.cores.keys_view()[focus - 1].clone() }
+    let lines: Vec<str> = [cpu_summary(selected)]
     let row = ""
     for id in now.cores.keys_view() {
+        if focus != 0 && id != selected { continue }
         let .Some(core) = now.cores.lookup(id) else { continue }
         let before = prev.cores.lookup(id) ?? core
         let ticks = delta(core.ticks, before.ticks)
         let used = percent(delta(ticks, delta(core.idle, before.idle)), ticks)
+        if focus != 0 {
+            let user = percent(delta(core.user, before.user), ticks)
+            let system = percent(delta(core.system, before.system), ticks)
+            let wait = percent(delta(core.wait, before.wait), ticks)
+            lines.push("CPU$id  $used%  user $user%  system $system%  IO wait $wait%")
+            break
+        }
         let cell = "C$id "
         cell.push_u64_pad_start(used, 3, std.text.Char(' '))
         cell.push("%")
@@ -89,6 +105,9 @@ priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u
         if disk {
             let busy = percent(delta(t.busy_ms, last.busy_ms), elapsed / 1000000)
             rows.push("$label  R $incoming  W $outgoing KiB/s  $busy% busy")
+            if index > 0 {
+                rows.push("Total  ${t.received / 1048576} MiB read  ${t.sent / 1048576} MiB written")
+            }
         } else {
             let address = interface_address(name)
             if address.is_empty() {
@@ -105,7 +124,7 @@ priv fn device_lines(prev: Map<str, Traffic>, now: Map<str, Traffic>, elapsed: u
 
 priv fn metric_lines(prev: Sample, now: Sample, width: u64, panel: u64, index: u64) -> Vec<str> needs { std.sys.Fs, LinuxMetrics } {
     let elapsed = delta(now.time, prev.time)
-    if panel == 1 { return cpu_lines(prev, now, width) }
+    if panel == 1 { return cpu_lines(prev, now, width, index) }
     if panel == 2 {
         let swap = delta(now.swap, now.swap_free)
         return [

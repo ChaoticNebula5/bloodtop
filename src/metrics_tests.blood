@@ -26,3 +26,14 @@ test "cycle past the last network interface to the totals" {
         assert lines.len() == 1 && lines[0].contains("1 MiB down  2 MiB up")
     }
 }
+
+test "core focus follows online IDs and uses interval percentages" {
+    provide { std.sys.Host } {
+        let prev = Sample { time: 0 }
+        let now = Sample { time: 1 }
+        cpu(mut prev, "cpu3 100 100 100 100 100 0 0 0")
+        cpu(mut now, "cpu3 130 110 120 130 110 0 0 0")
+        let lines = cpu_lines(prev, now, 80, 1)
+        assert lines[1] == "CPU3  60%  user 40%  system 20%  IO wait 10%"
+    }
+}

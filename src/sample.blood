@@ -4,6 +4,9 @@ namespace bloodtop
 priv struct CpuTime {
     priv ticks: u64
     priv idle: u64
+    priv user: u64
+    priv system: u64
+    priv wait: u64
 }
 
 @derive(Copy)
@@ -49,7 +52,12 @@ priv fn cpu(mut sample: Sample, stat: str) {
             sample.ticks = ticks
             sample.idle = idle
         } else {
-            sample.cores.insert(fields[0][3..].clone(), CpuTime { ticks, idle })
+            sample.cores.insert(fields[0][3..].clone(), CpuTime {
+                ticks, idle,
+                user: number(fields[1]) + number(fields[2]),
+                system: number(fields[3]),
+                wait: number(fields[5]),
+            })
         }
     }
 }
