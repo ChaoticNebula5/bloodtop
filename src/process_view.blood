@@ -1,0 +1,144 @@
+namespace bloodtop
+
+@derive(Copy)
+priv struct ProcessRow {
+    priv index: u64
+    priv depth: u64 = 0
+}
+
+priv fn process_order(a: Process, b: Process, sort: u64) -> Ordering {
+    let order = match sort {
+        1 => b.rss.cmp(a.rss),
+        2 => a.pid.cmp(b.pid),
+        3 => a.name.cmp(b.name),
+        4 => b.threads.cmp(a.threads),
+        5 => b.ticks.cmp(a.ticks),
+        6 => a.user.cmp(b.user),
+        _ => b.cpu.cmp(a.cpu),
+    }
+    if order is .Equal { a.pid.cmp(b.pid) } else { order }
+}
+
+priv fn process_rows(ps: Processes, sort: u64, reverse: bool, tree: bool, filter: str) -> Vec<ProcessRow> {
+    let needle = filter.lower()
+    let rows: Vec<ProcessRow> = []
+    for i in 0..ps.rows.len() {
+        let p = ps.rows[i]
+        if filter.is_empty() || p.name.lower().contains(needle) || p.user.lower().contains(needle)
+            || "${p.pid}".contains(needle) || p.command.lower().contains(needle) {
+            rows.push(ProcessRow { index: i })
+        }
+    }
+    rows.sort_unstable_by { a, b => process_order(ps.rows[a.index], ps.rows[b.index], sort) }
+    if reverse { rows.reverse() }
+    if !tree { return rows }
+
+    let visible = Set.new<u64>()
+    for row in rows { visible.insert(ps.rows[row.index].pid) }
+    let children = Map.new<u64, Vec<ProcessRow>>()
+    let stack: Vec<ProcessRow> = []
+    rows.reverse()
+    for row in rows {
+        let parent = ps.rows[row.index].parent
+        if visible.contains(parent) { children.push_entry(parent, row) }
+        else { stack.push(row) }
+    }
+    let ordered: Vec<ProcessRow> = []
+    while !stack.is_empty() {
+        let row = stack.pop() ?? break
+        ordered.push(row)
+        let p = ps.rows[row.index]
+        if (ps.folded.lookup(p.pid) ?? 0) == p.started && ps.folded.contains(p.pid) { continue }
+        if children.get_view(p.pid) is .Some(branch) {
+            for child in branch.view_of() { stack.push(ProcessRow { index: child.index, depth: row.depth + 1 }) }
+        }
+    }
+    ordered
+}
+
+priv fn process_count(ps: Processes, filter: str, tree: bool) -> u64 {
+    if filter.is_empty() && (!tree || ps.folded.is_empty()) { return ps.rows.len() }
+    process_rows(ps, 0, false, tree, filter).len()
+}
+
+priv fn process_target(ps: Processes, selected: u64, sort: u64, reverse: bool, tree: bool, filter: str) -> Option<Target> {
+    let rows = process_rows(ps, sort, reverse, tree, filter)
+    if selected >= rows.len() { return .None }
+    let p = ps.rows[rows[selected].index]
+    .Some(Target { pid: p.pid, started: p.started, name: p.name.clone(), nice: p.nice })
+}
+
+priv fn process_time(seconds: u64) -> str {
+    let value = "${seconds / 3600}:"
+    value.push_u64_pad_start(seconds / 60 % 60, 2, std.text.Char('0'))
+    value.push(":")
+    value.push_u64_pad_start(seconds % 60, 2, std.text.Char('0'))
+    value
+}
+
+priv fn process_details(p: Process, uptime: u64, width: u64) -> Vec<str> needs { std.sys.Fs } {
+    let elapsed = std.num.max(uptime, p.started / 100) - p.started / 100
+    let lines: Vec<str> = [
+        "PID ${p.pid}  ${p.name}  [${p.state}]  USER ${p.user}",
+        "Parent ${p.parent}   Threads ${p.threads}   Nice ${p.nice}",
+        "CPU ${p.cpu}%   RSS ${p.rss} KiB   Time ${process_time(p.ticks / 100)}",
+        "Runtime ${process_time(elapsed)}",
+    ]
+    let io = std.sys.Fs.read_text("/proc/${p.pid}/io") ?? ""
+    for line in io.lines() {
+        if line.starts_with("read_bytes:") || line.starts_with("write_bytes:") {
+            lines.push(line.clone())
+        }
+    }
+    let at: u64 = 0
+    while at < p.command.len() {
+        let end = std.num.min(at + width, p.command.len())
+        lines.push(p.command[at..end].clone())
+        at = end
+    }
+    lines
+}
+
+priv fn process_lines(ps: Processes, width: u64, height: u64, selected: u64, sort: u64, reverse: bool, tree: bool, filter: str, detail: bool) -> Vec<str> needs { std.sys.Fs } {
+    if width == 0 || height == 0 { return [] }
+    let rows = process_rows(ps, sort, reverse, tree, filter)
+    if rows.is_empty() { return ["No matching processes"] }
+    let active = std.num.min(selected, rows.len() - 1)
+    if detail {
+        let lines = process_details(ps.rows[rows[active].index], ps.uptime, width)
+        return [line[0..std.num.min(width, line.len())].clone() for line in lines[0..std.num.min(height, lines.len())]]
+    }
+    let wide = width >= 80
+    let header = if wide { "     PID S  CPU%  RSS MiB USER      THR  CPU TIME  PROCESS" }
+        else { "     PID S  CPU%  RSS MiB USER      PROCESS" }
+    let lines: Vec<str> = [header[0..std.num.min(width, header.len())].clone()]
+    let start = if active + 2 > height { active + 2 - height } else { 0 }
+    let fill = std.text.Char(' ')
+    for i in start..std.num.min(rows.len(), start + height - 1) {
+        let row = rows[i]
+        let p = ps.rows[row.index]
+        let line = if i == active { ">" } else { " " }
+        line.push_u64_pad_start(p.pid, 7, fill)
+        line.push(" ${p.state}")
+        line.push_u64_pad_start(p.cpu, 6, fill)
+        line.push_u64_pad_start(p.rss / 1024, 9, fill)
+        line.push(" ")
+        line.push_pad_end(p.user[0..std.num.min(p.user.len(), 8)], 8, fill)
+        if wide {
+            line.push_u64_pad_start(p.threads, 5, fill)
+            line.push_pad_start(process_time(p.ticks / 100), 10, fill)
+        }
+        line.push("  ")
+        if tree {
+            line.push(std.text.repeat("  ", std.num.min(row.depth, 10)))
+            line.push(if ps.folded.contains(p.pid) { "+ " } else { "- " })
+        }
+        line.push(p.name)
+        if !p.command.is_empty() && p.command != p.name && line.len() + 3 < width {
+            line.push("  ")
+            line.push(p.command)
+        }
+        lines.push(line[0..std.num.min(line.len(), width)].clone())
+    }
+    lines
+}

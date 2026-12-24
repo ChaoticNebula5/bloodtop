@@ -1,0 +1,40 @@
+namespace bloodtop
+
+priv struct Target {
+    priv pid: u64
+    priv started: u64
+    priv name: str
+    priv nice: i64
+}
+
+priv extern service ProcessControl {
+    fn open(pid: i32, flags: u32) -> i32 = "pidfd_open";
+    fn signal(fd: i32, signal: i32, info: std.ffi.Ptr<u8>, flags: u32) -> i32 = "pidfd_send_signal";
+    fn close(fd: i32) -> i32 = "close";
+    fn priority(which: i32, who: u32, value: i32) -> i32 = "setpriority";
+}
+
+priv fn process_action(target: Target, signal: u64, nice: i64) -> str needs { std.sys.Fs, ProcessControl } {
+    let pid = target.pid
+    if pid <= 1 || pid > 4194304 || signal > 64 || (signal == 0 && (nice < -20 || nice > 19)) {
+        return "Invalid action"
+    }
+    let fd = ProcessControl.open(pid.to_i32(), 0)
+    if fd < 0 { return "Cannot open PID $pid" }
+    defer { let _ = ProcessControl.close(fd) }
+    let stat = std.sys.Fs.read("/proc/$pid/stat") ?? []
+    let .Some(p) = process_stat(pid, stat, 0) else { return "Process exited" }
+    if p.started != target.started || p.name != target.name { return "Process changed" }
+    let rc = if signal > 0 {
+        ProcessControl.signal(fd, signal.to_i32(), std.ffi.Ptr.null<u8>(), 0)
+    } else {
+        ProcessControl.priority(0, pid.to_u32(), nice.to_i32())
+    }
+    if rc == 0 { "Updated PID $pid" } else { "Permission denied or process exited" }
+}
+
+priv fn toggle_branch(mut ps: Processes, target: Target) {
+    if ps.folded.remove(target.pid) is .None {
+        ps.folded.insert(target.pid, target.started)
+    }
+}
