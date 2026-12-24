@@ -33,6 +33,10 @@ priv fn colors(t: Theme) -> Palette {
         muted: "$base;38;2;${t.muted}m",
         selected: "\x1b[0;1;48;2;${t.selection};38;2;${t.highlight}m",
     }
+    p.ramps.insert("user", Gradient { start: channels(t.title), end: channels(t.text) })
+    p.ramps.insert("system", Gradient { start: channels(t.graph), end: channels(t.border) })
+    p.ramps.insert("download", Gradient { start: channels(t.title), end: channels(t.text) })
+    p.ramps.insert("upload", Gradient { start: channels(t.graph), end: channels(t.border) })
     p.ramps.insert("cpu", Gradient { start: channels(t.graph), end: channels(t.title) })
     p
 }
@@ -47,6 +51,8 @@ priv fn blood_palette() -> Palette {
     p.borders.insert("gpu", "\x1b[38;2;212;77;126m")
     p.borders.insert("proc", "\x1b[38;2;204;47;85m")
     p.ramps.insert("cpu", Gradient { start: [255, 74, 97], middle: .Some([255, 116, 91]), end: [255, 207, 152] })
+    p.ramps.insert("user", Gradient { start: [255, 180, 105], end: [255, 233, 181] })
+    p.ramps.insert("system", Gradient { start: [252, 59, 97], end: [232, 116, 203] })
     p.ramps.insert("used", Gradient { start: [211, 47, 72], end: [255, 154, 96] })
     p.ramps.insert("available", Gradient { start: [241, 138, 102], end: [255, 211, 154] })
     p.ramps.insert("free", Gradient { start: [239, 151, 185], end: [255, 222, 217] })
@@ -57,6 +63,13 @@ priv fn blood_palette() -> Palette {
     p.ramps.insert("temp", Gradient { start: [255, 220, 162], end: [255, 47, 60] })
     p.ramps.insert("gpu", Gradient { start: [235, 143, 185], end: [255, 78, 113] })
     p
+}
+
+priv fn theme_name(id: u64) -> str {
+    match id {
+        1 => "Amber", 2 => "Ocean", 3 => "TTY", 4 => "Orchid",
+        5 => "Forest", 6 => "Glacier", 7 => "Eclipse", _ => "Blood",
+    }
 }
 
 priv fn palette(theme: u64) -> Palette {
@@ -73,6 +86,22 @@ priv fn palette(theme: u64) -> Palette {
             border: "\x1b[0;31m", title: "\x1b[0;1;31m", text: "\x1b[0m",
             graph: "\x1b[0;1;31m", muted: "\x1b[0;37m", selected: "\x1b[0;7m",
         },
+        4 => colors(Theme {
+            bg: "24;14;36", border: "160;92;209", title: "246;168;255", text: "251;237;255",
+            graph: "150;138;255", muted: "184;153;207", selection: "109;47;142",
+        }),
+        5 => colors(Theme {
+            bg: "9;23;19", border: "45;157;114", title: "169;242;152", text: "226;255;237",
+            graph: "78;220;185", muted: "144;184;165", selection: "24;102;75",
+        }),
+        6 => colors(Theme {
+            bg: "14;21;40", border: "82;143;230", title: "135;239;252", text: "237;245;255",
+            graph: "180;155;255", muted: "159;184;220", selection: "39;81;146",
+        }),
+        7 => colors(Theme {
+            bg: "24;18;27", border: "227;91;93", title: "255;210;111", text: "255;241;224",
+            graph: "255;109;143", muted: "213;166;159", selection: "151;60;66",
+        }),
         _ => blood_palette(),
     }
 }
@@ -130,6 +159,8 @@ priv fn parse_theme(data: str) -> Option<Palette> {
         }
     }
     if fields.lookup("meter_bg") is .Some(rgb) { p.meter = "\x1b[38;2;${rgb}m" }
+    p.ramps.insert("user", cpu)
+    p.ramps.insert("system", ramp(p, "process"))
     .Some(move p)
 }
 

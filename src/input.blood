@@ -113,7 +113,7 @@ priv fn configure(mut v: View, key: str, dir: str) -> bool needs { std.sys.Fs } 
         "!" | "@" | "#" | "0" => preset(mut v.cfg, match key { "!" => 1, "@" => 2, "#" => 3, _ => 0 }),
         "+" | "=" => v.cfg.interval = std.num.min(60000, v.cfg.interval + 100),
         "-" => v.cfg.interval = std.num.max(100, delta(v.cfg.interval, 100)),
-        "c" => { v.custom = .None; v.cfg.theme = (v.cfg.theme + 1) % 4 },
+        "c" => { v.custom = .None; v.cfg.theme = (v.cfg.theme + 1) % 8 },
         "[" => v.cfg.split = std.num.max(30, v.cfg.split - 2),
         "]" => v.cfg.split = std.num.min(65, v.cfg.split + 2),
         "l" => v.cfg.mirrored = !v.cfg.mirrored,

@@ -48,8 +48,8 @@ priv fn dots(left: u64, right: u64, down: bool) -> std.text.Char {
 
 priv fn chart(mut out: str, b: Box, h: History, p: Palette, minimum: u64, style: u64, key: str) {
     let g = ramp(p, key)
-    let down = key == "upload"
-    let network = down || key == "download"
+    let down = key == "upload" || key == "system"
+    let mirrored = down || key == "download" || key == "user"
     let paired = style == 0
     let width = if paired { b.w * 2 } else { b.w }
     let count = std.num.min(h.values.len(), width)
@@ -57,7 +57,7 @@ priv fn chart(mut out: str, b: Box, h: History, p: Palette, minimum: u64, style:
     let peak = std.num.max(1, minimum)
     for i in 0..count { peak = std.num.max(peak, h.values[(start + i) % 160]) }
     let steps = if paired { 4u64 } else { 8u64 }
-    let base = if network { 1u64 } else { 0u64 }
+    let base = if mirrored { 1u64 } else { 0u64 }
     let scale = b.h * steps - base
     let levels = Vec.with_capacity<u64>(width)
     for _ in count..width { levels.push(base) }
@@ -108,8 +108,21 @@ priv fn cpu_box(mut out: str, b: Box, dash: Dashboard, v: View, p: Palette) {
     }
     let focused = v.core % (dash.cores.len() + 1) != 0 && dash.panels[0].len() > 2
     if focused { put(mut out, b.x + 2, b.y + 1, p.title, fit(dash.panels[0][2].trim(), w)) }
-    let inset = if focused { 2u64 } else { 1u64 }
-    chart(mut out, Box { x: b.x + 2, y: b.y + inset, w, h: b.h - 2 - inset }, dash.cpu, p, 100, v.cfg.graph, "cpu")
+    let depth = b.h - 4
+    let upper = (depth + 1) / 2
+    let peak: u64 = 25
+    for value in dash.user.values { peak = std.num.max(peak, value) }
+    for value in dash.system.values { peak = std.num.max(peak, value) }
+    if !focused {
+        put(mut out, b.x + 2, b.y + 1, p.graph, "")
+        tint(mut out, ramp(p, "user"), 0)
+        out.push("USER ↑   ")
+        tint(mut out, ramp(p, "system"), 0)
+        out.push("SYSTEM ↓")
+        put(mut out, b.x + w - 7, b.y + 1, p.muted, "max $peak%")
+    }
+    chart(mut out, Box { x: b.x + 2, y: b.y + 2, w, h: upper }, dash.user, p, peak, v.cfg.graph, "user")
+    chart(mut out, Box { x: b.x + 2, y: b.y + 2 + upper, w, h: depth - upper }, dash.system, p, peak, v.cfg.graph, "system")
     if dash.panels[0].len() > 1 {
         let label = fit(dash.panels[0][1].trim(), w)
         let split = label.find(" MHz  ") ?? label.len()

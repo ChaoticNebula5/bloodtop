@@ -28,6 +28,8 @@ priv struct Sample {
     priv time: u64
     priv ticks: u64 = 0
     priv idle: u64 = 0
+    priv user: u64 = 0
+    priv system: u64 = 0
     priv total: u64 = 0
     priv available: u64 = 0
     priv rx: u64 = 0
@@ -51,6 +53,8 @@ priv fn cpu(mut sample: Sample, stat: str) {
         if fields[0] == "cpu" {
             sample.ticks = ticks
             sample.idle = idle
+            sample.user = number(fields[1]) + number(fields[2])
+            sample.system = number(fields[3]) + number(fields[6]) + number(fields[7])
         } else {
             sample.cores.insert(fields[0][3..].clone(), CpuTime {
                 ticks, idle,
