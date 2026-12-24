@@ -37,6 +37,27 @@ priv fn colors(t: Theme) -> Palette {
     p
 }
 
+priv fn blood_palette() -> Palette {
+    let p = colors(Theme {
+        bg: "18;9;12", border: "219;42;65", title: "255;112;120", text: "255;237;232",
+        graph: "255;64;92", muted: "203;148;162", selection: "147;10;38",
+    })
+    p.borders.insert("mem", "\x1b[38;2;206;93;69m")
+    p.borders.insert("net", "\x1b[38;2;184;71;128m")
+    p.borders.insert("proc", "\x1b[38;2;204;47;85m")
+    p.ramps.insert("cpu", Gradient { start: [255, 74, 97], middle: .Some([255, 116, 91]), end: [255, 207, 152] })
+    p.ramps.insert("used", Gradient { start: [211, 47, 72], end: [255, 154, 96] })
+    p.ramps.insert("available", Gradient { start: [241, 138, 102], end: [255, 211, 154] })
+    p.ramps.insert("free", Gradient { start: [239, 151, 185], end: [255, 222, 217] })
+    p.ramps.insert("cached", Gradient { start: [180, 69, 135], end: [255, 143, 180] })
+    p.ramps.insert("download", Gradient { start: [243, 139, 201], end: [255, 224, 237] })
+    p.ramps.insert("upload", Gradient { start: [241, 40, 69], end: [255, 139, 101] })
+    p.ramps.insert("process", Gradient { start: [255, 191, 161], end: [255, 66, 90] })
+    p.ramps.insert("temp", Gradient { start: [255, 220, 162], end: [255, 47, 60] })
+    p.ramps.insert("gpu", Gradient { start: [235, 143, 185], end: [255, 78, 113] })
+    p
+}
+
 priv fn palette(theme: u64) -> Palette {
     match theme {
         1 => colors(Theme {
@@ -51,10 +72,7 @@ priv fn palette(theme: u64) -> Palette {
             border: "\x1b[0;31m", title: "\x1b[0;1;31m", text: "\x1b[0m",
             graph: "\x1b[0;1;31m", muted: "\x1b[0;37m", selected: "\x1b[0;7m",
         },
-        _ => colors(Theme {
-            bg: "18;9;12", border: "202;36;62", title: "255;105;112", text: "255;237;232",
-            graph: "255;64;92", muted: "205;154;161", selection: "147;10;38",
-        }),
+        _ => blood_palette(),
     }
 }
 

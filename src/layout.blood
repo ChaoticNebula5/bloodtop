@@ -40,23 +40,47 @@ priv fn bar(mut out: str, x: u64, y: u64, width: u64, value: u64, p: Palette, ke
     out.push(std.text.repeat("┄", width - used))
 }
 
+priv fn dots(left: u64, right: u64, down: bool) -> std.text.Char {
+    let a: [u32; 5] = if down { [0, 1, 3, 7, 71] } else { [0, 64, 68, 70, 71] }
+    let b: [u32; 5] = if down { [0, 8, 24, 56, 184] } else { [0, 128, 160, 176, 184] }
+    std.text.Char(0x2800 + a[left] + b[right])
+}
+
 priv fn chart(mut out: str, b: Box, h: History, p: Palette, minimum: u64, style: u64, key: str) {
     let g = ramp(p, key)
-    let count = std.num.min(h.values.len(), b.w)
+    let down = key == "upload"
+    let network = down || key == "download"
+    let paired = style == 0
+    let width = if paired { b.w * 2 } else { b.w }
+    let count = std.num.min(h.values.len(), width)
     let start = h.next + 160 - count
     let peak = std.num.max(1, minimum)
     for i in 0..count { peak = std.num.max(peak, h.values[(start + i) % 160]) }
-    let glyphs: Vec<str> = if style == 1 { [" ", "⣀", "⣀", "⣤", "⣤", "⣶", "⣶", "⣿", "⣿"] }
-        else { [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] }
+    let steps = if paired { 4u64 } else { 8u64 }
+    let base = if network { 1u64 } else { 0u64 }
+    let scale = b.h * steps - base
+    let levels = Vec.with_capacity<u64>(width)
+    for _ in count..width { levels.push(base) }
+    for i in 0..count {
+        let value = h.values[(start + i) % 160]
+        levels.push(base + (value * scale + peak - 1) / peak)
+    }
     for r in 0..b.h {
-        put(mut out, b.x + b.w - count, b.y + b.h - r - 1, p.graph, "")
+        let y = if down { b.y + r } else { b.y + b.h - r - 1 }
+        put(mut out, b.x, y, p.graph, "")
         if !p.ramps.is_empty() && b.h > 1 { tint(mut out, g, r * 100 / (b.h - 1)) }
-        for i in 0..count {
-            let value = h.values[(start + i) % 160]
-            let scaled = (value * b.h * 8 + peak - 1) / peak
-            if b.h == 1 && value > 0 && !p.ramps.is_empty() { tint(mut out, g, percent(value, peak)) }
-            out.push(glyphs[std.num.min(8u64, delta(scaled, 8 * r))])
+        if down && !paired { out.push("\x1b[7m") }
+        for col in 0..b.w {
+            let i = if paired { col * 2 } else { col }
+            let a = std.num.min(steps, delta(levels[i], r * steps))
+            let z = if paired { std.num.min(steps, delta(levels[i + 1], r * steps)) } else { a }
+            if b.h == 1 && (a + z) > 0 && !p.ramps.is_empty() {
+                tint(mut out, g, percent(std.num.max(a, z), steps))
+            }
+            if paired { out.push_char(dots(a, z, down)) }
+            else { out.push([" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][if down { 8 - a } else { a }]) }
         }
+        if down && !paired { out.push("\x1b[27m") }
     }
 }
 
@@ -98,7 +122,7 @@ priv fn cpu_box(mut out: str, b: Box, dash: Dashboard, v: View, p: Palette) {
     }
 }
 
-priv fn mem_box(mut out: str, b: Box, now: Sample, dash: Dashboard, p: Palette) {
+priv fn mem_box(mut out: str, b: Box, now: Sample, dash: Dashboard, p: Palette, style: u64) {
     outline(mut out, b, p, " 2 MEM ", "mem")
     let values: Vec<u64> = [delta(now.total, now.available), now.available, now.cached, now.free, delta(now.swap, now.swap_free), now.buffers]
     let keys = ["used", "available", "cached", "free", "used", "cached"]
@@ -113,7 +137,7 @@ priv fn mem_box(mut out: str, b: Box, now: Sample, dash: Dashboard, p: Palette) 
         put(mut out, b.x + b.w - 12, y, p.title, "$value MiB")
         if b.w > 22 { bar(mut out, b.x + 9, y, b.w - 22, percent(values[i], total), p, keys[i]) }
     }
-    if b.h > 8 { chart(mut out, Box { x: b.x + 2, y: b.y + 7, w: b.w - 4, h: b.h - 8 }, dash.mem, p, 100, 0, "used") }
+    if b.h > 8 { chart(mut out, Box { x: b.x + 2, y: b.y + 7, w: b.w - 4, h: b.h - 8 }, dash.mem, p, 100, style, "used") }
 }
 
 priv fn task_box(mut out: str, b: Box, dash: Dashboard, mut v: View, p: Palette) needs { std.sys.Fs } {
@@ -158,7 +182,7 @@ priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height
     let mem = std.num.clamp(space / 3, 5, 9)
     let disk = std.num.min(space - mem - 5, std.num.max(5, dash.panels[3].len() + 2))
     let net = space - mem - disk
-    mem_box(mut out, Box { x, y: start, w: side, h: mem }, now, dash, p)
+    mem_box(mut out, Box { x, y: start, w: side, h: mem }, now, dash, p, v.cfg.graph)
     let y = start + mem
     outline(mut out, Box { x, y, w: side, h: disk }, p, " 4 DISK   d device ", "mem")
     for i in 1..std.num.min(dash.panels[3].len(), disk - 1) {
@@ -181,8 +205,8 @@ priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height
     for i in 0..2 {
         let pos = baseline + i * half
         let label = if i == 0 { "Down  ${dash.rx} KiB/s" } else { "Up    ${dash.tx} KiB/s" }
-        put(mut out, x + 2, pos, p.title, label)
-        let area = Box { x: x + 22, y: pos, w: side - 24, h: if i == 0 { half } else { net - 2 - detail - half } }
+        put(mut out, x + side - 20, pos, p.title, fit(label, 19))
+        let area = Box { x: x + 2, y: pos, w: side - 24, h: if i == 0 { half } else { net - 2 - detail - half } }
         if i == 0 { chart(mut out, area, dash.net, p, 1, v.cfg.graph, "download") }
         else { chart(mut out, area, dash.upload, p, 1, v.cfg.graph, "upload") }
     }
