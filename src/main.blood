@@ -57,7 +57,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
                 let key = if raw.starts_with("\x1b[<") { mouse_key(mut v, raw) } else { raw.clone() }
                 if key.is_empty() { continue }
                 if handle(mut v, mut dash.ps, key, dir) { return 0 }
-                if "0123456!@#engad".contains(key) { redraw = true }
+                if "0123456789!@#engad".contains(key) { redraw = true }
             }
         }
         if !v.paused && std.sys.Clock.now() >= now.time + v.cfg.interval * 1000000 {
@@ -86,7 +86,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
 }
 
 priv fn usage() -> str {
-    "Usage: bloodtop [--once] [-u 100..60000] [-p 0..3] [-f filter] [-t] [--low-color] [--no-mouse] [--theme FILE] [--config]\nPress ? for controls. Redirected output prints one snapshot.\n"
+    "Usage: bloodtop [--once] [-u 100..60000] [-p 0..3|7..9] [-f filter] [-t] [--low-color] [--no-mouse] [--theme FILE] [--config]\nPress ? for controls. Redirected output prints one snapshot.\n"
 }
 
 pub fn main() -> u8 needs {
@@ -94,7 +94,7 @@ pub fn main() -> u8 needs {
 } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     let dir = settings_dir()
-    let v = View { cfg: settings(dir) }
+    let v = View { cfg: read_settings(dir, 0) ?? Settings {} }
     if !dir.is_empty() { v.custom = load_theme("$dir/current.theme") }
     let live = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     let i: u64 = 0
@@ -122,6 +122,11 @@ pub fn main() -> u8 needs {
                 if flag == "-f" || flag == "--filter" { v.filter = process_text(value); continue }
                 let n = std.num.parse_u64(value) ?? 99999
                 if flag == "-p" || flag == "--preset" {
+                    if n >= 7 && n <= 9 {
+                        let .Some(saved) = read_settings(dir, n) else { std.sys.Stdio.eprintln("Preset $n is empty"); return 2 }
+                        v.cfg = saved
+                        continue
+                    }
                     if n > 3 { std.sys.Stdio.eprintln(usage()); return 2 }
                     preset(mut v.cfg, n)
                 } else {

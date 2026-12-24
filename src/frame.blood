@@ -120,6 +120,7 @@ priv fn menu(cfg: Settings) -> Vec<str> {
         " Up/Down or k/j   PgUp/PgDn   Home/End   Enter details",
         " Left/Right sort   r reverse   t tree   b fold   / filter",
         " T term   K kill   S stop   C continue   x signal   N nice",
+        " 7/8/9 restore preset    &/*/( save preset",
         " Esc back / clear filter    ? close menu    q quit",
     ]
 }

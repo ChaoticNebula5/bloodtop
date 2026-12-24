@@ -121,7 +121,12 @@ priv fn configure(mut v: View, key: str, dir: str) -> bool needs { std.sys.Fs } 
         "g" => v.cfg.graph = (v.cfg.graph + 1) % 3,
         "m" => v.cfg.mouse = !v.cfg.mouse,
         "e" => v.cfg.expanded = !v.cfg.expanded,
-        "w" => v.notice = save(dir, v.cfg),
+        "w" => v.notice = save(dir, v.cfg, 0),
+        "&" | "*" | "(" => v.notice = save(dir, v.cfg, match key { "&" => 7, "*" => 8, _ => 9 }),
+        "7" | "8" | "9" => {
+            if read_settings(dir, number(key)) is .Some(saved) { v.cfg = saved }
+            else { v.notice = "Preset $key is empty" }
+        },
         "s" | "\x1b[C" => v.cfg.sort = (v.cfg.sort + 1) % 7,
         "\x1b[D" => v.cfg.sort = (v.cfg.sort + 6) % 7,
         "r" => v.cfg.reverse = !v.cfg.reverse,

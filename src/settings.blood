@@ -27,22 +27,24 @@ priv fn settings_dir() -> str needs { std.sys.Env } {
     if home.starts_with("/") { "$home/.config/bloodtop" } else { "" }
 }
 
-priv fn settings(dir: str) -> Settings needs { std.sys.Fs } {
-    if dir.is_empty() { return Settings {} }
-    let data = std.sys.Fs.read_text("$dir/config.json") ?? ""
-    let cfg = std.json.decode<Settings>(data) ?? Settings {}
+priv fn read_settings(dir: str, slot: u64) -> Option<Settings> needs { std.sys.Fs } {
+    if dir.is_empty() { return .None }
+    let file = if slot == 0 { "config" } else { "preset-$slot" }
+    let data = std.sys.Fs.read_text("$dir/$file.json") ?? ""
+    let .Some(cfg) = (try std.json.decode<Settings>(data)).ok() else { return .None }
     if cfg.split < 30 || cfg.split > 65 || cfg.interval < 100 || cfg.interval > 60000 || cfg.panels > 63 || cfg.panels == 0 ||
-        cfg.sort > 6 || cfg.theme > 3 || cfg.graph > 2 { return Settings {} }
-    cfg
+        cfg.sort > 6 || cfg.theme > 3 || cfg.graph > 2 { return .None }
+    .Some(cfg)
 }
 
-priv fn save(dir: str, cfg: Settings) -> str needs { std.sys.Fs } {
+priv fn save(dir: str, cfg: Settings, slot: u64) -> str needs { std.sys.Fs } {
     if dir.is_empty() { return "No configuration directory" }
+    let file = if slot == 0 { "config" } else { "preset-$slot" }
     let data = std.json.encode(cfg)
     try {
         std.sys.Fs.make_dir_all(dir)?
-        std.sys.write_text("$dir/config.json", data)?
-        "Saved $dir/config.json"
+        std.sys.write_text("$dir/$file.json", data)?
+        "Saved $dir/$file.json"
     } catch { std.sys.IoError { .. } => "Cannot save settings" }
 }
 
