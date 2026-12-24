@@ -74,21 +74,23 @@ priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u
             dash.panels.push(move lines)
             continue
         }
-        let label = match i {
+        let label = if split { "" } else { match i {
             1 => "CPU   $busy%",
             2 => "MEM   $mem%   ${used / 1024} / ${now.total / 1024} MiB",
             3 => "NET   $rx KiB/s down   $tx KiB/s up",
             _ => "DISK  $read KiB/s read   $written KiB/s write",
-        }
-        let trace = if split { "" } else { match i {
+        } }
+        let trace = if height > 0 && style != 2 { "" } else { match i {
             1 => graph(dash.cpu, span, style, 100),
             2 => graph(dash.mem, span, style, 100),
             3 => graph(dash.net, span, style, 1),
             _ => graph(dash.disk, span, style, 1),
         } }
-        let title = " $i  "
-        title.push_pad_end(label, 44, std.text.Char(' '))
-        title.push(" $trace")
+        let title = if split { "" } else { " $i  $label" }
+        if !trace.is_empty() {
+            title.push(std.text.repeat(" ", delta(49, title.len())))
+            title.push(trace)
+        }
         let lines: Vec<str> = []
         lines.push(move title)
         if v.cfg.expanded {
@@ -196,7 +198,18 @@ priv fn render(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u6
             for i in 0..panel.len() {
                 if i > 0 && extra == 0 { break }
                 if i > 0 { extra -= 1 }
-                paint(mut out, row, panel[i], width, if i == 0 { accent } else { colors.text }, live)
+                let line = panel[i]
+                paint(mut out, row, line, width, if i == 0 { accent } else { colors.text }, live)
+                if i == 0 && live && v.cfg.graph != 2 && line.len() >= 2 && line.len() < 50 {
+                    let b = Box { x: 50, y: row, w: std.num.min(80, width - 50), h: 1 }
+                    match line.byte(1) {
+                        '1' => chart(mut out, b, dash.cpu, colors, 100, v.cfg.graph, "cpu"),
+                        '2' => chart(mut out, b, dash.mem, colors, 100, v.cfg.graph, "used"),
+                        '3' => chart(mut out, b, dash.net, colors, 1, v.cfg.graph, "download"),
+                        '4' => chart(mut out, b, dash.disk, colors, 1, v.cfg.graph, "used"),
+                        _ => (),
+                    }
+                }
                 row += 1
             }
         }
@@ -210,7 +223,12 @@ priv fn render(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u6
             for line in lines {
                 if row >= height { break }
                 let color = if row == v.first_row { accent } else if line.starts_with(">") { colors.selected } else { colors.text }
-                paint(mut out, row, line, width, color, live)
+                let i = row - v.first_row
+                if live && i > 0 && i <= loads.len() && loads[i - 1] > 0 && !line.starts_with(">") && !colors.ramps.is_empty() {
+                    let code = color.clone()
+                    tint(mut code, ramp(colors, "process"), loads[i - 1])
+                    paint(mut out, row, line, width, code, live)
+                } else { paint(mut out, row, line, width, color, live) }
                 row += 1
             }
         }

@@ -6,7 +6,11 @@ priv fn cpu_summary(selected: str) -> str needs { std.sys.Fs } {
     let seconds = number(up[0..(up.find(".") ?? 0)])
     let summary = "up ${seconds / 86400}d ${seconds / 3600 % 24}h ${seconds / 60 % 60}m"
     if load.len() >= 3 { summary.push("  load ${load[0]} ${load[1]} ${load[2]}") }
-    let info = std.sys.Fs.read_text("/proc/cpuinfo") ?? ""
+    let prefix = std.bytes.Bytes.with_capacity(512)
+    if selected.is_empty() { read_metadata("/proc/cpuinfo", mut prefix) }
+    let info = if std.bytes.find(prefix.view_of(), 0, prefix.len(), b" MHz") < prefix.len() {
+        prefix.to_str() ?? ""
+    } else { std.sys.Fs.read_text("/proc/cpuinfo") ?? "" }
     let active = selected.is_empty()
     for line in info.lines_views() {
         if !selected.is_empty() && line.starts_with("processor") {

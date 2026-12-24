@@ -50,11 +50,11 @@ priv fn chart(mut out: str, b: Box, h: History, p: Palette, minimum: u64, style:
         else { [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] }
     for r in 0..b.h {
         put(mut out, b.x + b.w - count, b.y + b.h - r - 1, p.graph, "")
-        if b.h > 1 { tint(mut out, g, r * 100 / (b.h - 1)) }
+        if !p.ramps.is_empty() && b.h > 1 { tint(mut out, g, r * 100 / (b.h - 1)) }
         for i in 0..count {
             let value = h.values[(start + i) % 160]
             let scaled = (value * b.h * 8 + peak - 1) / peak
-            if b.h == 1 && value > 0 { tint(mut out, g, percent(value, peak)) }
+            if b.h == 1 && value > 0 && !p.ramps.is_empty() { tint(mut out, g, percent(value, peak)) }
             out.push(glyphs[std.num.min(8u64, delta(scaled, 8 * r))])
         }
     }
@@ -188,7 +188,15 @@ priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height
     }
     for i in 0..hw {
         let line = fit(dash.panels[4][i].trim(), side - 2)
-        put(mut out, x, at + net + i, p.muted, " $line${std.text.repeat(" ", side - 1 - line.len())}")
+        put(mut out, x, at + net + i, p.text, " ")
+        let end = line.find("%") ?? line.len()
+        if line.starts_with("GPU") && end < line.len() && !line[0..end].contains("RC6") {
+            let start = end
+            while start > 0 && line.byte(start - 1) != ' ' { start -= 1 }
+            tint(mut out, ramp(p, "gpu"), number(line[start..end]))
+        }
+        out.push(line)
+        out.push(std.text.repeat(" ", side - 1 - line.len()))
     }
     let footer = fit(prompt(v), width)
     put(mut out, 1, height, p.title, footer)

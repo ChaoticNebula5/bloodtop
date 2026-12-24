@@ -52,9 +52,10 @@ priv fn engine_load(before: Map<u64, DrmClient>, now: Map<u64, DrmClient>, ms: u
 
 priv fn intel_load(mut intel: Intel, ms: u64) -> str needs { std.sys.Fs } {
     if intel.pending.is_empty() {
+        let own = std.sys.Fs.read_link("/proc/self") ?? ""
         for entry in (std.sys.Fs.list("/proc") ?? []) {
             let pid = std.num.parse_u64(entry.name) ?? 0
-            if pid > 0 { intel.pending.push(pid) }
+            if pid > 0 && entry.name != own { intel.pending.push(pid) }
         }
     }
     let clients = Map.new<u64, DrmClient>()
