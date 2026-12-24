@@ -53,7 +53,7 @@ Process actions require confirmation with `y` and normal Linux permissions. Sign
 
 The full dashboard needs at least 88 columns and 25 rows. Smaller terminals use a stacked view down to 64 by 12. Use `-t` for ASCII graphs. Settings live in `$XDG_CONFIG_HOME/bloodtop/config.json`, falling back to `~/.config/bloodtop/config.json`.
 
-The default palette is blood red. Load a [btop](https://github.com/aristocratos/btop) theme with `./bloodtop --theme path/to/file.theme`, or put it next to the settings file as `current.theme`. Bloodtop maps foreground, background, border, title, graph, inactive and selection colors. Individual btop gradients are omitted.
+The default palette is blood red. Load a [btop](https://github.com/aristocratos/btop) theme with `./bloodtop --theme path/to/file.theme`, or put it next to the settings file as `current.theme`. The importer reads panel borders, meter backgrounds and separate gradients for CPU, temperature, memory, network, processes and GPU activity. It interpolates RGB channels at 101 levels. A midpoint splits the range in half. With only a start color, the entire ramp stays solid.
 
 Hardware readings depend on kernel drivers and permissions. Intel render and video estimates cover readable DRM clients discovered over multiple refreshes. RC6 measures sleep residency. AMD uses sysfs and hwmon. Proprietary NVIDIA support uses a bounded call to `/usr/bin/nvidia-smi` every five samples.
 
@@ -61,12 +61,13 @@ Hardware readings depend on kernel drivers and permissions. Intel render and vid
 
 `just check` runs the compiler, linter and tests. `just bench` alternates five live sessions per program with btop, GNU time and util-linux script. Each runs for 5.4 seconds in a 100 by 32 terminal with one-second updates. CPU time includes startup. Peak RSS covers the monitor process. The programs display different amounts of detail.
 
-One Linux x86-64 host with 12 logical CPUs produced these medians and ranges. Process counts and device activity vary during a live run.
+For this comparison, six sessions of each release ran in rotating order on one Linux x86-64 host with 12 logical CPUs. Each session rendered six updates at the same size and interval as `just bench`. The table shows medians and ranges from Linux `wait4` accounting. Both monitors used direct CPU sorting.
 
 | Monitor | CPU time per session | Peak RSS |
 | --- | ---: | ---: |
-| bloodtop 0.3.0 | 70 ms (60–70) | 4,892 KiB (4,832–5,052) |
-| btop 1.3.2 | 110 ms (100–120) | 6,048 KiB (5,984–6,132) |
+| bloodtop 0.4.0 | 53.1 ms (44.0–57.3) | 4,974 KiB (4,896–5,012) |
+| bloodtop 0.3.0 | 77.9 ms (74.7–78.5) | 4,922 KiB (4,832–5,084) |
+| btop 1.3.2 | 123.3 ms (98.1–127.2) | 6,186 KiB (6,112–6,260) |
 
 ## License
 
