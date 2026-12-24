@@ -1,0 +1,40 @@
+namespace bloodtop
+
+priv struct History {
+    priv values: Vec<u64> = []
+    priv next: u64 = 0
+}
+
+priv fn record(mut h: History, value: u64) {
+    if h.values.len() < 160 { h.values.push(value) }
+    else { h.values[h.next] = value }
+    h.next = (h.next + 1) % 160
+}
+
+priv fn graph(h: History, width: u64, style: u64, minimum: u64) -> str {
+    let count = std.num.min(width, h.values.len())
+    let start = h.next + 160 - count
+    let peak = std.num.max(1, minimum)
+    for i in 0..count { peak = std.num.max(peak, h.values[(start + i) % 160]) }
+    let out = std.text.repeat(" ", width - count)
+    let levels: Vec<str> = match style {
+        1 => [" ", "⣀", "⣤", "⣶", "⣿"],
+        2 => [" ", ".", "-", "=", "#"],
+        _ => [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
+    }
+    for i in 0..count {
+        let v = h.values[(start + i) % 160]
+        let level = if v == 0 { 0 } else { 1 + v * (levels.len() - 1) / peak }
+        out.push(levels[std.num.min(level, levels.len() - 1)])
+    }
+    out
+}
+
+test "history wraps and scales the visible window" {
+    let h = History {}
+    for _ in 0..160 { record(mut h, 100) }
+    record(mut h, 0)
+    record(mut h, 1)
+    assert graph(h, 2, 2, 0) == " #"
+    assert graph(h, 2, 2, 100) == " ."
+}
