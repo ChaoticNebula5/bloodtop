@@ -114,6 +114,15 @@ priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock } {
         index.insert(pid, rows.len())
         rows.push(move p)
     }
+    if !ps.folded.is_empty() {
+        let active = Map.new<u64, u64>()
+        for pid in ps.folded.keys_view() {
+            let .Some(i) = index.lookup(pid) else { continue }
+            let started = rows[i].started
+            if ps.folded.lookup(pid) is .Some(t) && t == started { active.insert(pid, started) }
+        }
+        ps.folded = move active
+    }
     ps.rows = move rows
     ps.index = move index
     ps.time = time

@@ -16,6 +16,7 @@ priv fn process_order(a: Process, b: Process, sort: u64) -> Ordering {
         6 => a.user.cmp(b.user),
         _ => b.cpu.cmp(a.cpu),
     }
+    if sort == 0 && order is .Equal && a.rss != b.rss { return b.rss.cmp(a.rss) }
     if order is .Equal { a.pid.cmp(b.pid) } else { order }
 }
 
@@ -48,7 +49,7 @@ priv fn process_rows(ps: Processes, sort: u64, reverse: bool, tree: bool, filter
         let row = stack.pop() ?? break
         ordered.push(row)
         let p = ps.rows[row.index]
-        if (ps.folded.lookup(p.pid) ?? 0) == p.started && ps.folded.contains(p.pid) { continue }
+        if ps.folded.contains(p.pid) { continue }
         if children.get_view(p.pid) is .Some(branch) {
             for child in branch.view_of() { stack.push(ProcessRow { index: child.index, depth: row.depth + 1 }) }
         }
