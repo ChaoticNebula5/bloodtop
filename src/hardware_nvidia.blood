@@ -1,0 +1,31 @@
+namespace bloodtop
+
+priv fn nvidia_rows(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for row in text.lines() {
+        let fields = row.split(",")
+        if fields.len() != 8 { continue }
+        let .Some(index) = (try std.num.parse_u64(fields[0].trim())).ok() else { continue }
+        let out = "GPU  NVIDIA $index"
+        let labels = ["%", " MiB used", " MiB total", " C", " W", "% enc", "% dec"]
+        for i in 1..fields.len() {
+            let field = fields[i].trim()
+            let end = field.find(".") ?? field.len()
+            if (try std.num.parse_u64(field[0..end])).ok() is .Some(value) {
+                out.push("  $value${labels[i - 1]}")
+            }
+        }
+        lines.push(move out)
+    }
+    lines
+}
+
+priv fn nvidia_lines() -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/nvidia-smi")
+    cmd.args.push("--query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,utilization.encoder,utilization.decoder")
+    cmd.args.push("--format=csv,noheader,nounits")
+    cmd.timeout_ns = 250000000
+    let .Some(result) = (try std.sys.Process.run(cmd)).ok() else { return [] }
+    if result.status != .Code(0) { return [] }
+    nvidia_rows(result.stdout)
+}

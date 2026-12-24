@@ -15,7 +15,7 @@ test "kernel battery timer takes priority over estimates" {
 }
 
 test "DRM utilization, memory, temperature and power" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
         let dir = "/sys/class/drm/card2/device"
         let hwmon = "$dir/hwmon/hwmon3"
         std.sys.Fs.make_dir_all(hwmon)?
@@ -32,4 +32,10 @@ test "DRM utilization, memory, temperature and power" {
         std.sys.write_text("$dir/gpu_busy_percent", "0")?
         assert hardware_lines(mut hw)[0].starts_with("GPU2  AMD  0%")
     }
+}
+
+test "NVIDIA output omits unavailable sensors and invalid rows" {
+    let lines = nvidia_rows("0, 37, 128, 8192, 56, 41.50, [N/A], 2\ninvalid\n")
+    assert lines.len() == 1
+    assert lines[0] == "GPU  NVIDIA 0  37%  128 MiB used  8192 MiB total  56 C  41 W  2% dec"
 }
