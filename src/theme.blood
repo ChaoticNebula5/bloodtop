@@ -1,0 +1,104 @@
+namespace bloodtop
+
+priv struct Palette {
+    priv border: str
+    priv title: str
+    priv text: str
+    priv graph: str
+    priv muted: str
+    priv selected: str
+}
+
+priv struct Theme {
+    priv bg: str
+    priv border: str
+    priv title: str
+    priv text: str
+    priv graph: str
+    priv muted: str
+    priv selection: str
+    priv highlight: str = "255;255;255"
+}
+
+priv fn colors(t: Theme) -> Palette {
+    let base = if t.bg.is_empty() { "\x1b[0" } else { "\x1b[0;48;2;${t.bg}" }
+    Palette {
+        border: "$base;38;2;${t.border}m",
+        title: "$base;1;38;2;${t.title}m",
+        text: "$base;38;2;${t.text}m",
+        graph: "$base;38;2;${t.graph}m",
+        muted: "$base;38;2;${t.muted}m",
+        selected: "\x1b[0;1;48;2;${t.selection};38;2;${t.highlight}m",
+    }
+}
+
+priv fn palette(theme: u64) -> Palette {
+    match theme {
+        1 => colors(Theme {
+            bg: "22;16;10", border: "217;143;54", title: "255;208;121", text: "250;241;225",
+            graph: "255;181;73", muted: "194;168;136", selection: "136;78;16",
+        }),
+        2 => colors(Theme {
+            bg: "8;18;28", border: "38;157;188", title: "110;234;245", text: "225;245;250",
+            graph: "52;201;239", muted: "146;183;202", selection: "12;91;128",
+        }),
+        3 => Palette {
+            border: "\x1b[0;31m", title: "\x1b[0;1;31m", text: "\x1b[0m",
+            graph: "\x1b[0;1;31m", muted: "\x1b[0;37m", selected: "\x1b[0;7m",
+        },
+        _ => colors(Theme {
+            bg: "18;9;12", border: "202;36;62", title: "255;105;112", text: "255;237;232",
+            graph: "255;64;92", muted: "205;154;161", selection: "147;10;38",
+        }),
+    }
+}
+
+priv fn theme_rgb(value: str) -> Option<str> {
+    if value.starts_with("#") {
+        if value.len() != 3 && value.len() != 7 { return .None }
+        let bytes = (try std.enc.hex_decode_vec(value[1..])).ok()?
+        if bytes.len() == 1 { return .Some("${bytes[0]};${bytes[0]};${bytes[0]}") }
+        return .Some("${bytes[0]};${bytes[1]};${bytes[2]}")
+    }
+    let parts = value.split_whitespace()
+    if parts.len() != 3 { return .None }
+    let rgb = ""
+    for part in parts {
+        let n = (try std.num.parse_u64(part)).ok()?
+        if n > 255 { return .None }
+        if !rgb.is_empty() { rgb.push(";") }
+        rgb.push("$n")
+    }
+    .Some(move rgb)
+}
+
+priv fn parse_theme(data: str) -> Option<Palette> {
+    let fields = Map.new<str, str>()
+    for raw in data.lines_views() {
+        let line = raw.trim()
+        if !line.starts_with("theme[") { continue }
+        let .Some(pair) = (try line.split_once("=")).ok() else { continue }
+        let key = pair.before.trim()
+        if !key.ends_with("]") { continue }
+        let value = pair.after.trim()
+        let parts = value.split("\"")
+        let color = if parts.len() >= 3 { theme_rgb(parts[1]) } else { theme_rgb(value) }
+        if color is .Some(rgb) { fields.insert(key[6..key.len() - 1].clone(), rgb.clone()) }
+    }
+    let text = fields.lookup("main_fg")?
+    let title = fields.lookup("title") ?? text.clone()
+    let border = fields.lookup("cpu_box") ?? title.clone()
+    let graph = fields.lookup("cpu_mid") ?? fields.lookup("cpu_end") ?? title.clone()
+    .Some(colors(Theme {
+        bg: fields.lookup("main_bg") ?? "",
+        border, title, text, graph,
+        muted: fields.lookup("inactive_fg") ?? text.clone(),
+        selection: fields.lookup("selected_bg") ?? "147;10;38",
+        highlight: fields.lookup("selected_fg") ?? "255;255;255",
+    }))
+}
+
+priv fn load_theme(path: str) -> Option<Palette> needs { std.sys.Fs } {
+    let data = (try std.sys.Fs.read_regular_bounded(path, 262144)).ok()?
+    parse_theme((try data.to_str()).ok()?)
+}

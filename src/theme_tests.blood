@@ -1,0 +1,18 @@
+namespace bloodtop
+
+test "import btop hex, grayscale and decimal colors" {
+    let data = "theme[main_fg]=\"#Aa00ff\"\ntheme[cpu_box] = \"#90\"\ntheme[selected_bg]=\"2 5 9\"\n"
+    let imported = parse_theme(data)
+    assert imported is .Some(_)
+    if imported is .Some(p) {
+        assert p.text == "\x1b[0;38;2;170;0;255m"
+        assert p.border == "\x1b[0;38;2;144;144;144m"
+        assert p.selected.contains("48;2;2;5;9;")
+    }
+}
+
+test "reject malformed colors and escape sequences" {
+    assert parse_theme("theme[main_fg]=\"#ffzz10\"") is .None
+    assert parse_theme("theme[main_fg]=\"2 256 1\"") is .None
+    assert parse_theme("theme[main_fg]=\"1 0 0\x1b[2J\"") is .None
+}
