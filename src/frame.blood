@@ -56,7 +56,11 @@ priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u
     }
     if visible(v.cfg, 6) {
         let hw = hardware_lines(mut dash.hardware)
-        if !hw.is_empty() { dash.panels.push(move hw) }
+        if !hw.is_empty() {
+            let devices: Vec<str> = []
+            for line in hw { devices.push("    $line") }
+            dash.panels.push(move devices)
+        }
     }
 }
 
@@ -103,7 +107,7 @@ priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: b
         end
     }
     out.push(text[0..limit])
-    if live { out.push("\x1b[0m\x1b[K") } else { out.push("\n") }
+    if live { out.push("\x1b[0m"); if limit < width { out.push("\x1b[K") } } else { out.push("\n") }
 }
 
 priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool) -> str needs { std.sys.Fs } {
@@ -113,7 +117,9 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
     let sort = sort_name(v.cfg.sort)
     let order = if v.cfg.reverse { "rev" } else { "" }
     let tree = if v.cfg.tree { "tree" } else { "" }
-    paint(mut out, 1, " bloodtop   $state    $sort $order $tree   ${v.filter}", width, "\x1b[7m", live)
+    let header = " bloodtop   $state    $sort $order $tree   ${v.filter}"
+    if live { header.push(std.text.repeat(" ", delta(width, header.len()))) }
+    paint(mut out, 1, header, width, "\x1b[7m", live)
     let row: u64 = 2
     if v.mode is .Menu {
         for line in menu(v.cfg) {

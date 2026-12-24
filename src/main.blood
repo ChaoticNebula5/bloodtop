@@ -63,7 +63,23 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
         if !v.paused && std.sys.Clock.now() >= now.time + v.cfg.interval * 1000000 {
             prev = move now
             now = sample()?
-            if visible(v.cfg, 5) { refresh(mut dash.ps) }
+            if visible(v.cfg, 5) {
+                let focus = if v.detail { target_at(v, dash.ps) } else { Option<Target>.None }
+                refresh(mut dash.ps)
+                if focus is .Some(p) {
+                    let order = process_rows(dash.ps, v.cfg.sort, v.cfg.reverse, v.cfg.tree, v.filter)
+                    v.detail = false
+                    for i in 0..order.len() {
+                        let row = dash.ps.rows[order[i].index]
+                        if row.pid == p.pid && row.started == p.started {
+                            v.selected = i
+                            v.detail = true
+                            break
+                        }
+                    }
+                    if !v.detail { v.notice = "Process exited" }
+                }
+            }
             tick = true
         }
     }
