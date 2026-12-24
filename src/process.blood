@@ -2,6 +2,8 @@ namespace bloodtop
 
 priv struct Process {
     priv pid: u64
+    priv fd: i32 = -1
+    priv kernel: bool = false
     priv name: str
     priv rss: u64
     priv state: str
@@ -21,6 +23,7 @@ priv struct Processes {
     priv users: Map<u64, str> = Map.new()
     priv folded: Map<u64, u64> = Map.new()
     priv time: u64 = 0
+    priv capacity: u64 = 0
     priv uptime: u64 = 0
 }
 
@@ -47,6 +50,7 @@ priv fn process_stat(pid: u64, data: [u8], floor: u64) -> Option<Process> {
         at = space + 1
         match field {
             4 => p.parent = std.bytes.parse_u64(data, 10, mut at) ?? 0,
+            9 => p.kernel = (std.bytes.parse_u64(data, 10, mut at) ?? 0) & 0x00200000 != 0,
             14 | 15 => p.ticks += std.bytes.parse_u64(data, 10, mut at) ?? 0,
             19 => p.nice = std.bytes.parse_i64(data, 10, mut at) ?? 0,
             20 => p.threads = std.bytes.parse_u64(data, 10, mut at) ?? 0,
@@ -59,21 +63,16 @@ priv fn process_stat(pid: u64, data: [u8], floor: u64) -> Option<Process> {
     .Some(move p)
 }
 
-priv fn process_user(pid: u64, users: Map<u64, str>) -> str needs { std.sys.Fs } {
-    let status = std.sys.Fs.read("/proc/$pid/status") ?? []
-    let at = std.bytes.find(status, 0, status.len(), b"\nUid:")
-    if at + 6 >= status.len() { return "?" }
+priv fn process_user(status: [u8], users: Map<u64, str>) -> str {
+    let at = std.bytes.find(status, 0, status.len, b"\nUid:")
+    if at + 6 >= status.len { return "?" }
     at += 6
     let uid = std.bytes.parse_u64(status, 10, mut at) ?? 0
     users.lookup(uid) ?? "$uid"
 }
 
-priv fn process_command(pid: u64) -> str needs { std.sys.Fs } {
-    let data = std.sys.Fs.read_regular_bounded("/proc/$pid/cmdline", 8192) ?? std.bytes.Bytes.new()
-    process_text(data.view_of()[0..std.num.min(data.len(), 512)]).trim()
-}
-
-priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock } {
+priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if ps.time == 0 { ps.capacity = stat_capacity() }
     if ps.users.is_empty() {
         let users = std.sys.Fs.read_text("/etc/passwd") ?? ""
         for line in users.lines() {
@@ -87,29 +86,37 @@ priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock } {
     let at: u64 = 0
     ps.uptime = std.bytes.parse_u64(uptime, 10, mut at) ?? 0
     let time = std.sys.Clock.now()
-    let rows: Vec<Process> = []
+    let rows = Vec.with_capacity<Process>(ps.rows.len())
     let index = Map.new<u64, u64>()
     let entries = std.sys.Fs.list("/proc") ?? []
     let buf = std.bytes.Bytes.with_capacity(1024)
     for entry in entries {
         let pid = std.num.parse_u64(entry.name) ?? 0
         if pid == 0 { continue }
-        buf.clear()
-        std.sys.Fs.read_into("/proc/$pid/stat", mut buf) catch { std.sys.IoError { .. } => continue }
-        let .Some(p) = process_stat(pid, buf.view_of(), 0) else { continue }
-        if ps.index.lookup(pid) is .Some(i) {
+        let raw: i32 = -1
+        let previous = ps.index.lookup(pid)
+        if previous is .Some(i) {
+            raw = ps.rows[i].fd
+            ps.rows[i].fd = -1
+        }
+        let .Some(p) = read_stat(pid, raw, rows.len() < ps.capacity) else { continue }
+        if previous is .Some(i) {
             let old = ps.rows[i]
             if old.started == p.started && old.name == p.name {
                 if time > ps.time && p.ticks >= old.ticks {
                     p.cpu = (p.ticks - old.ticks) * 1000000000 / (time - ps.time)
                 }
-                p.user = old.user.clone()
-                p.command = old.command.clone()
+                p.user = std.mem.take(mut ps.rows[i].user)
+                p.command = std.mem.take(mut ps.rows[i].command)
             }
         }
         if p.user.is_empty() {
-            p.user = process_user(pid, ps.users)
-            p.command = process_command(pid)
+            read_metadata("/proc/$pid/status", mut buf)
+            p.user = process_user(buf.view_of(), ps.users)
+            if !p.kernel {
+                read_metadata("/proc/$pid/cmdline", mut buf)
+                p.command = process_text(buf.view_of()).trim()
+            }
         }
         index.insert(pid, rows.len())
         rows.push(move p)
@@ -123,6 +130,7 @@ priv fn refresh(mut ps: Processes) needs { std.sys.Fs, std.sys.Clock } {
         }
         ps.folded = move active
     }
+    close_stats(mut ps)
     ps.rows = move rows
     ps.index = move index
     ps.time = time

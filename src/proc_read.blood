@@ -1,0 +1,52 @@
+namespace bloodtop
+
+priv fn stat_capacity() -> u64 needs { std.sys.Fs } {
+    let limits = std.sys.Fs.read_text("/proc/self/limits") ?? ""
+    for line in limits.lines_views() {
+        if !line.starts_with("Max open files") { continue }
+        let fields = line.split_whitespace()
+        if fields.len() < 4 { return 0 }
+        let soft = std.num.parse_u64(fields[3]) ?? 0
+        let open = std.sys.Fs.list("/proc/self/fd") ?? []
+        return std.num.min(512, delta(soft, open.len() + 32) / 2)
+    }
+    0
+}
+
+priv fn close_stats(mut ps: Processes) needs { std.sys.Fs } {
+    for p in mut ps.rows {
+        if p.fd < 0 { continue }
+        let fd = std.os.from_raw(p.fd)
+        p.fd = -1
+        std.sys.Fs.close(move fd) ?? ()
+    }
+}
+
+priv fn parse_fd(pid: u64, move fd: std.os.Fd, keep: bool) -> Option<Process> needs { std.sys.Fs, std.os.Libc } {
+    let buf: [u8; 1024] = [0; 1024]
+    let n = fd.pread(mut buf, 0) ?? 0
+    let .Some(p) = process_stat(pid, buf[0..n], 0) else {
+        std.sys.Fs.close(move fd) ?? ()
+        return .None
+    }
+    if keep { p.fd = std.os.into_raw(move fd) }
+    else { std.sys.Fs.close(move fd) ?? () }
+    .Some(move p)
+}
+
+priv fn read_stat(pid: u64, cached: i32, keep: bool) -> Option<Process> needs { std.sys.Fs, std.os.Libc } {
+    if cached >= 0 {
+        let old = std.os.from_raw(cached)
+        let parsed = parse_fd(pid, move old, keep)
+        if parsed.is_some() { return parsed }
+    }
+    let fd = std.sys.Fs.open("/proc/$pid/stat", .Read) catch { std.sys.IoError { .. } => return .None }
+    parse_fd(pid, move fd, keep)
+}
+
+priv fn read_metadata(path: str, mut buf: std.bytes.Bytes) needs { std.sys.Fs } {
+    buf.clear()
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return }
+    let _ = std.sys.Fs.read_some_max(fd, mut buf, 512) ?? 0
+    std.sys.Fs.close(move fd) ?? ()
+}
