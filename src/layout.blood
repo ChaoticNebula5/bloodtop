@@ -32,7 +32,7 @@ priv fn bar(mut out: str, x: u64, y: u64, width: u64, value: u64, p: Palette, ke
     let g = ramp(p, key)
     put(mut out, x, y, p.graph, "")
     for i in 0..used {
-        tint(mut out, g, (i + 1) * 100 / width)
+        if !p.ramps.is_empty() { tint(mut out, g, (i + 1) * 100 / width) }
         out.push("━")
     }
     out.push(p.muted)
@@ -115,9 +115,9 @@ priv fn cpu_box(mut out: str, b: Box, dash: Dashboard, v: View, p: Palette) {
     for value in dash.system.values { peak = std.num.max(peak, value) }
     if !focused {
         put(mut out, b.x + 2, b.y + 1, p.graph, "")
-        tint(mut out, ramp(p, "user"), 0)
+        if !p.ramps.is_empty() { tint(mut out, ramp(p, "user"), 0) }
         out.push("USER ↑   ")
-        tint(mut out, ramp(p, "system"), 0)
+        if !p.ramps.is_empty() { tint(mut out, ramp(p, "system"), 0) }
         out.push("SYSTEM ↓")
         put(mut out, b.x + w - 7, b.y + 1, p.muted, "max $peak%")
     }
@@ -129,7 +129,7 @@ priv fn cpu_box(mut out: str, b: Box, dash: Dashboard, v: View, p: Palette) {
         put(mut out, b.x + 2, b.y + b.h - 2, p.text, "")
         if split < label.len() && label.ends_with(" C") {
             out.push(label[0..split + 6])
-            tint(mut out, ramp(p, "temp"), number(label[split + 6..label.len() - 2]))
+            if !p.ramps.is_empty() { tint(mut out, ramp(p, "temp"), number(label[split + 6..label.len() - 2])) }
             out.push(label[split + 6..])
         } else { out.push(label) }
     }
@@ -170,7 +170,7 @@ priv fn task_box(mut out: str, b: Box, dash: Dashboard, mut v: View, p: Palette)
         let line = lines[i]
         let color = if i == 0 { p.title } else if line.starts_with(">") { p.selected } else { p.text }
         put(mut out, b.x + 2, b.y + i + 1, color, "")
-        if i > 0 && i <= loads.len() && !line.starts_with(">") && loads[i - 1] > 0 {
+        if i > 0 && i <= loads.len() && !line.starts_with(">") && loads[i - 1] > 0 && !p.ramps.is_empty() {
             tint(mut out, ramp(p, "process"), loads[i - 1])
         }
         out.push(line)
