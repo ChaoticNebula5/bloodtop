@@ -1,0 +1,49 @@
+namespace bloodtop
+
+priv fn monitor() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Poll, std.sys.Tty, std.os.Libc } fails { std.sys.IoError, std.Malformed } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    if std.os.term_exit_enter_raw(0, 1) != 0 { return 1 }
+    defer { let _ = std.os.term_exit_finish_for(1, 1) }
+    if std.os.term_exit_step_for(1, 1, b"\x1b[?1049h\x1b[?25l", b"\x1b[?25h\x1b[?1049l") != 0 { return 1 }
+    let events: Vec<std.sys.PollEvent> = []
+    let input = std.bytes.Bytes.new()
+    let prev = sample()?
+    std.sys.Clock.sleep(std.time.millis(50))
+    loop {
+        let fd = std.os.from_raw(1)
+        let size = try std.sys.Tty.winsize(fd)
+        let _ = std.os.into_raw(move fd)
+        let ws = size?
+        let now = sample()?
+        if ws.cols < 64 || ws.rows < 10 {
+            std.sys.Stdio.write_out("\x1b[H\x1b[JResize to 64x10")?
+        } else {
+            std.sys.Stdio.write_out(frame(prev, now, std.num.min(64, ws.rows.to_u64() - 8), true))?
+        }
+        prev = move now
+        if std.sys.Poll.wait(mut poll, mut events, .Some(1000000000))? > 0 {
+            input.clear()
+            if std.sys.Stdio.read_in_max(mut input, 64)? == 0 { return 0 }
+            for key in input.view_of() {
+                if key == 'q' || key == 'Q' || key == 3 || key == 27 { return 0 }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Poll, std.sys.Tty, std.os.Libc } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() > 1 || (args.len() == 1 && args[0] != "--once") {
+        std.sys.Stdio.write_out("Usage: bloodtop [--once]\nPress q to quit. Piped output takes one sample.\n")?
+        return if args.len() == 1 && args[0] == "--help" { 0 } else { 2 }
+    }
+    if args.is_empty() && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {
+        return monitor()?
+    }
+    let prev = sample()?
+    std.sys.Clock.sleep(std.time.millis(50))
+    std.sys.Stdio.write_out(frame(prev, sample()?, 16, false))?
+    0
+}

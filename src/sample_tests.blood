@@ -1,0 +1,29 @@
+namespace bloodtop
+
+test "exclude guest ticks and count iowait as idle" {
+    let s = Sample { time: 0 }
+    cpu(mut s, "cpu  30 1 9 50 5 2 2 1 8 0\ncpu0 1 2 3\n")
+    assert s.ticks == 100 && s.idle == 55
+}
+
+test "memory uses available pages and network excludes loopback" {
+    let s = Sample { time: 0 }
+    memory(mut s, "MemTotal:  4096 kB\nMemFree: 1 kB\nMemAvailable: 1024 kB\n")
+    assert percent(delta(s.total, s.available), s.total) == 75
+    network(mut s, " lo: 100 0 0 0 0 0 0 0 100\n eth0: 2048 1 2 3 4 5 6 7 4096\n")
+    assert s.rx == 2048 && s.tx == 4096
+    assert rate(s.tx, 0, 500000000) == 8
+    assert rate(0, s.rx, 500000000) == 0
+    assert rate(1024, 0, 0) == 0
+}
+
+test "parse around closing parentheses and neutralize control bytes" {
+    let data = b"42 (a)\x1b\nb) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 100 25"
+    let row = process_stat(42, data, 0)
+    assert row is .Some(_)
+    if row is .Some(p) {
+        assert p.name == "a)??b" && p.rss == 400 && p.state == "S"
+    }
+    assert process_stat(42, data, 401) is .None
+    assert process_stat(42, b"42 (abc) R 4", 0) is .None
+}

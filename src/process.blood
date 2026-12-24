@@ -1,0 +1,49 @@
+namespace bloodtop
+
+priv struct Process {
+    priv pid: u64,
+    priv name: str,
+    priv rss: u64,
+    priv state: str,
+}
+
+priv fn process_stat(pid: u64, data: [u8], floor: u64) -> Option<Process> {
+    let start = std.bytes.find_byte_opt(data, '(')?
+    let end = std.bytes.rfind_byte(data, ')')?
+    if start >= end || end + 3 >= data.len { return .None }
+    let at = end + 2
+    for _ in 3..24 {
+        let space = std.bytes.find_byte(data, at, data.len, ' ')
+        if space == data.len { return .None }
+        at = space + 1
+    }
+    let pages = std.bytes.parse_u64(data, 10, mut at) ?? 0
+    let rss = pages * 4
+    if rss == 0 || rss < floor { return .None }
+    let name = ""
+    for byte in data[start + 1..end] {
+        name.push_byte(if byte >= 32 && byte < 127 { byte } else { '?' })
+    }
+    let state = ""
+    let code = data[end + 2]
+    state.push_byte(if code >= 32 && code < 127 { code } else { '?' })
+    .Some(Process { pid, name, rss, state })
+}
+
+priv fn processes(limit: u64) -> Vec<Process> needs { std.sys.Fs } {
+    let top: Vec<Process> = []
+    if limit == 0 { return top }
+    let entries = std.sys.Fs.list("/proc") ?? []
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? 0
+        if pid == 0 { continue }
+        buf.clear()
+        std.sys.Fs.read_into("/proc/$pid/stat", mut buf) catch { std.sys.IoError { .. } => continue }
+        let floor = if top.len() == limit { top[limit - 1].rss } else { 0 }
+        if process_stat(pid, buf.view_of(), floor) is .Some(row) {
+            top.insert_top_k(move row, limit) { a, b => a.rss > b.rss || (a.rss == b.rss && a.pid < b.pid) }
+        }
+    }
+    top
+}

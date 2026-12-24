@@ -1,0 +1,44 @@
+namespace bloodtop
+
+priv fn meter(value: u64) -> str {
+    let n = value / 5
+    let bar = std.text.repeat("#", n)
+    let rest = std.text.repeat(".", 20 - n)
+    let result = "[$bar$rest] "
+    result.push_u64_pad_start(value, 3, std.text.Char(' '))
+    result.push("%")
+    result
+}
+
+priv fn frame(prev: Sample, now: Sample, rows: u64, live: bool) -> str needs { std.sys.Fs } {
+    let elapsed = delta(now.time, prev.time)
+    let ticks = delta(now.ticks, prev.ticks)
+    let busy = delta(ticks, delta(now.idle, prev.idle))
+    let used = delta(now.total, now.available)
+    let rx = rate(now.rx, prev.rx, elapsed)
+    let tx = rate(now.tx, prev.tx, elapsed)
+    let read = rate(now.read, prev.read, elapsed)
+    let written = rate(now.written, prev.written, elapsed)
+    let out = if live { "\x1b[H\x1b[1;36m  bloodtop    \x1b[0m1s   q quit" } else { "  bloodtop" }
+    out.push("\n\n  CPU   ${meter(percent(busy, ticks))}\n")
+    out.push("  MEM   ${meter(percent(used, now.total))}  ${used / 1024} / ${now.total / 1024} MiB\n")
+    out.push("  NET   $rx KiB/s down   $tx KiB/s up\n")
+    out.push("  DISK  $read KiB/s read   $written KiB/s write\n\n")
+    if live { out.push("\x1b[1;36m") }
+    out.push("      PID   S     RSS MiB   PROCESS")
+    if live { out.push("\x1b[0m") }
+    for p in processes(rows) {
+        out.push("\n  ")
+        out.push_u64_pad_start(p.pid, 7, std.text.Char(' '))
+        out.push("   ${p.state}   ")
+        out.push_u64_pad_start(p.rss / 1024, 9, std.text.Char(' '))
+        out.push("   ${p.name}")
+    }
+    if live {
+        out.push("\x1b[J")
+        out.replace("\n", "\x1b[K\r\n")
+    } else {
+        out.push("\n")
+        out
+    }
+}

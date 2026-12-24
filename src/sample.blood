@@ -1,0 +1,78 @@
+namespace bloodtop
+
+priv struct Sample {
+    priv time: u64
+    priv ticks: u64 = 0
+    priv idle: u64 = 0
+    priv total: u64 = 0
+    priv available: u64 = 0
+    priv rx: u64 = 0
+    priv tx: u64 = 0
+    priv read: u64 = 0
+    priv written: u64 = 0
+}
+
+priv fn number(s: str) -> u64 {
+    std.num.parse_u64(s) ?? 0
+}
+
+priv fn cpu(mut sample: Sample, stat: str) {
+    let line = stat[0..(stat.find("\n") ?? stat.len())]
+    let fields = line.split_whitespace()
+    if fields.len() < 9 { return }
+    for i in 1..9 { sample.ticks += number(fields[i]) }
+    sample.idle = number(fields[4]) + number(fields[5])
+}
+
+priv fn memory(mut sample: Sample, info: str) {
+    for line in info.lines_views() {
+        if line.starts_with("MemTotal:") || line.starts_with("MemAvailable:") {
+            let fields = line.split_whitespace()
+            if fields.len() < 2 { continue }
+            if fields[0] == "MemTotal:" { sample.total = number(fields[1]) }
+            else { sample.available = number(fields[1]) }
+        }
+    }
+}
+
+priv fn network(mut sample: Sample, dev: str) {
+    for line in dev.lines_views() {
+        let colon = line.find(":") ?? line.len()
+        if colon == line.len() || line[0..colon].trim() == "lo" { continue }
+        let fields = line[colon + 1..].split_whitespace()
+        if fields.len() < 9 { continue }
+        sample.rx += number(fields[0])
+        sample.tx += number(fields[8])
+    }
+}
+
+priv fn sample() -> Sample needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let s = Sample { time: std.sys.Clock.now() }
+    cpu(mut s, std.sys.Fs.read_text("/proc/stat")?)
+    memory(mut s, std.sys.Fs.read_text("/proc/meminfo")?)
+    network(mut s, std.sys.Fs.read_text("/proc/net/dev") ?? "")
+    let disks = std.sys.Fs.read_text("/proc/diskstats") ?? ""
+    for line in disks.lines_views() {
+        let fields = line.split_whitespace()
+        if fields.len() < 10 { continue }
+        let name = fields[2]
+        if !(std.sys.Fs.exists("/sys/block/$name/device") ?? false) { continue }
+        s.read += number(fields[5]) * 512
+        s.written += number(fields[9]) * 512
+    }
+    s
+}
+
+priv fn delta(now: u64, before: u64) -> u64 {
+    if now > before { now - before } else { 0 }
+}
+
+priv fn percent(part: u64, total: u64) -> u64 {
+    if total == 0 { 0 } else { std.num.min(part, total) * 100 / total }
+}
+
+priv fn rate(now: u64, before: u64, elapsed: u64) -> u64 {
+    if elapsed == 0 { return 0 }
+    let bytes = delta(now, before)
+    (bytes.to_f64() * 1e9 / elapsed.to_f64() / 1024.0).to_u64()
+}
