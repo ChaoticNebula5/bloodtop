@@ -1,0 +1,38 @@
+namespace bloodtop
+
+priv fn process_fixture() -> Processes {
+    Processes { rows: [
+        Process { pid: 4, parent: 2, started: 30, name: "worker", state: "S", cpu: 15, rss: 900, user: "alice" },
+        Process { pid: 3, parent: 2, started: 20, name: "server", state: "R", cpu: 97, rss: 500, user: "bob" },
+        Process { pid: 2, parent: 1, started: 10, name: "init", state: "S", cpu: 0, rss: 100, user: "root" },
+    ] }
+}
+
+test "commands target the selected process in each sort order" {
+    let ps = process_fixture()
+    let expected: Vec<u64> = [3, 4, 2, 2, 2, 2, 4]
+    for sort in 0..expected.len() {
+        let t = process_target(ps, 0, sort, false, false, "")
+        assert t is .Some(_)
+        if t is .Some(target) { assert target.pid == expected[sort] }
+    }
+    let rows = provide { std.sys.SystemFs } { process_lines(ps, 80, 2, 2, 2, true, false, "", false) }
+    assert rows.len() == 2 && rows[1].starts_with(">") && rows[1].contains("init")
+    assert process_count(ps, "ALICE", false) == 1
+    assert process_count(ps, "missing", false) == 0
+}
+
+test "folding hides only descendants of the chosen identity" {
+    let ps = process_fixture()
+    let t = process_target(ps, 0, 0, false, true, "")
+    assert t is .Some(_)
+    if t is .Some(target) {
+        assert target.pid == 2
+        toggle_branch(mut ps, target)
+        assert process_count(ps, "", true) == 1
+        assert process_count(ps, "worker", true) == 1
+        assert process_count(ps, "", false) == 3
+        toggle_branch(mut ps, target)
+        assert process_count(ps, "", true) == 3
+    }
+}

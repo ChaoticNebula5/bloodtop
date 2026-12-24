@@ -9,7 +9,7 @@ priv struct Target {
 
 priv extern service ProcessControl {
     fn open(pid: i32, flags: u32) -> i32 = "pidfd_open";
-    fn signal(fd: i32, signal: i32, info: std.ffi.Ptr<u8>, flags: u32) -> i32 = "pidfd_send_signal";
+    fn signal(fd: i32, signal: i32, info: u64, flags: u32) -> i32 = "pidfd_send_signal";
     fn close(fd: i32) -> i32 = "close";
     fn priority(which: i32, who: u32, value: i32) -> i32 = "setpriority";
 }
@@ -26,7 +26,7 @@ priv fn process_action(target: Target, signal: u64, nice: i64) -> str needs { st
     let .Some(p) = process_stat(pid, stat, 0) else { return "Process exited" }
     if p.started != target.started || p.name != target.name { return "Process changed" }
     let rc = if signal > 0 {
-        ProcessControl.signal(fd, signal.to_i32(), std.ffi.Ptr.null<u8>(), 0)
+        ProcessControl.signal(fd, signal.to_i32(), 0, 0)
     } else {
         ProcessControl.priority(0, pid.to_u32(), nice.to_i32())
     }
