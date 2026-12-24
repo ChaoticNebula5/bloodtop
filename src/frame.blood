@@ -1,6 +1,12 @@
 namespace bloodtop
 
 priv struct Dashboard {
+    priv cores: Vec<u64> = []
+    priv load: u64 = 0
+    priv rx: u64 = 0
+    priv tx: u64 = 0
+    priv interface: str = ""
+    priv upload: History = History {}
     priv cpu: History = History {}
     priv mem: History = History {}
     priv net: History = History {}
@@ -20,10 +26,33 @@ priv fn update(mut dash: Dashboard, prev: Sample, now: Sample, v: View, width: u
     let tx = rate(now.tx, prev.tx, elapsed)
     let read = rate(now.read, prev.read, elapsed)
     let written = rate(now.written, prev.written, elapsed)
+    let nic = v.network % (now.interfaces.len() + 1)
+    let name = if nic == 0 { "" } else { now.interfaces.keys_view()[nic - 1].clone() }
+    if name != dash.interface {
+        dash.net = History {}
+        dash.upload = History {}
+        dash.interface = name.clone()
+    }
+    if now.interfaces.lookup(name) is .Some(link) {
+        let last = prev.interfaces.lookup(name) ?? link
+        rx = rate(link.received, last.received, elapsed)
+        tx = rate(link.sent, last.sent, elapsed)
+    }
+    dash.load = busy
+    dash.rx = rx
+    dash.tx = tx
+    dash.cores.clear()
+    for id in now.cores.keys_view() {
+        let .Some(core) = now.cores.lookup(id) else { continue }
+        let last = prev.cores.lookup(id) ?? core
+        let total = delta(core.ticks, last.ticks)
+        dash.cores.push(percent(delta(total, delta(core.idle, last.idle)), total))
+    }
     if tick {
         record(mut dash.cpu, busy)
         record(mut dash.mem, mem)
-        record(mut dash.net, rx + tx)
+        record(mut dash.net, rx)
+        record(mut dash.upload, tx)
         record(mut dash.disk, read + written)
     }
     let span = std.num.min(80, delta(width, 52))
@@ -86,6 +115,7 @@ priv fn menu(cfg: Settings) -> Vec<str> {
         " a CPU    n interface    d disk    +/- interval    Space pause",
         " c theme   g graph   m mouse   w save settings",
         " Theme ${cfg.theme}   graph ${cfg.graph}   mouse ${cfg.mouse}   ${cfg.interval} ms",
+        " [ ] split   l move tasks left/right   u move CPU top/bottom",
         " PROCESSES",
         " Up/Down or k/j   PgUp/PgDn   Home/End   Enter details",
         " Left/Right sort   r reverse   t tree   b fold   / filter",
@@ -95,7 +125,7 @@ priv fn menu(cfg: Settings) -> Vec<str> {
 }
 
 priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: bool) {
-    if live { out.push("\x1b[${row};1H\x1b[K$color") }
+    if live { out.push("\x1b[${row};1H$color\x1b[K") }
     let limit = if text.len() <= width { text.len() } else {
         let n: u64 = 0
         let end: u64 = 0
@@ -110,8 +140,14 @@ priv fn paint(mut out: str, row: u64, text: str, width: u64, color: str, live: b
     if live { out.push("\x1b[0m") } else { out.push("\n") }
 }
 
-priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool) -> str needs { std.sys.Fs } {
-    let accent = match v.cfg.theme { 1 => "\x1b[1;33m", 2 => "\x1b[1;35m", 3 => "\x1b[1m", _ => "\x1b[1;36m" }
+priv fn frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64, live: bool) -> str needs { std.sys.Fs } {
+    let colors = v.custom.clone() ?? palette(v.cfg.theme)
+    v.task_right = 0
+    if live && width >= 88 && height >= 25 && v.cfg.expanded && v.cfg.graph != 2 &&
+        v.cfg.panels & 31 == 31 && !(v.mode is .Menu) {
+        return wide_frame(mut v, dash, now, width, height, colors)
+    }
+    let accent = colors.title
     let out = ""
     let state = if v.paused { "paused" } else { "${v.cfg.interval} ms" }
     let sort = sort_name(v.cfg.sort)
@@ -119,14 +155,14 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
     let tree = if v.cfg.tree { "tree" } else { "" }
     let header = " bloodtop   $state    $sort $order $tree   ${v.filter}"
     if live { header.push(std.text.repeat(" ", delta(width, header.len()))) }
-    paint(mut out, 1, header, width, "\x1b[7m", live)
+    paint(mut out, 1, header, width, colors.selected, live)
     v.bottom = height
     v.first_row = 0
     let row: u64 = 2
     if v.mode is .Menu {
         for line in menu(v.cfg) {
             if row >= height { break }
-            paint(mut out, row, line, width, if row == 2 || row == 8 { accent } else { "" }, live)
+            paint(mut out, row, line, width, if row == 2 || row == 9 { accent } else { colors.text }, live)
             row += 1
         }
     } else {
@@ -137,7 +173,7 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
             for i in 0..panel.len() {
                 if i > 0 && extra == 0 { break }
                 if i > 0 { extra -= 1 }
-                paint(mut out, row, panel[i], width, if i == 0 { accent } else { "" }, live)
+                paint(mut out, row, panel[i], width, if i == 0 { accent } else { colors.text }, live)
                 row += 1
             }
         }
@@ -149,7 +185,7 @@ priv fn frame(mut v: View, dash: Dashboard, width: u64, height: u64, live: bool)
             let lines = process_lines(dash.ps, width, height - row, v.selected, v.cfg.sort, v.cfg.reverse, v.cfg.tree, v.filter, v.detail)
             for line in lines {
                 if row >= height { break }
-                let color = if row == v.first_row { accent } else if line.starts_with(">") { "\x1b[7m" } else { "" }
+                let color = if row == v.first_row { accent } else if line.starts_with(">") { colors.selected } else { colors.text }
                 paint(mut out, row, line, width, color, live)
                 row += 1
             }

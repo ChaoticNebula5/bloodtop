@@ -11,6 +11,9 @@ priv struct Settings {
     priv graph: u64 = 0
     priv mouse: bool = true
     priv expanded: bool = true
+    priv split: u64 = 44
+    priv mirrored: bool = false
+    priv cpu_bottom: bool = false
 }
 
 priv fn visible(cfg: Settings, panel: u64) -> bool {
@@ -28,7 +31,7 @@ priv fn settings(dir: str) -> Settings needs { std.sys.Fs } {
     if dir.is_empty() { return Settings {} }
     let data = std.sys.Fs.read_text("$dir/config.json") ?? ""
     let cfg = std.json.decode<Settings>(data) ?? Settings {}
-    if cfg.interval < 100 || cfg.interval > 60000 || cfg.panels > 63 || cfg.panels == 0 ||
+    if cfg.split < 30 || cfg.split > 65 || cfg.interval < 100 || cfg.interval > 60000 || cfg.panels > 63 || cfg.panels == 0 ||
         cfg.sort > 6 || cfg.theme > 3 || cfg.graph > 2 { return Settings {} }
     cfg
 }

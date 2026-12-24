@@ -12,6 +12,9 @@ priv enum Mode {
 
 priv struct View {
     priv cfg: Settings
+    priv custom: Option<Palette> = .None
+    priv task_left: u64 = 0
+    priv task_right: u64 = 0
     priv mode: Mode = .Browse
     priv selected: u64 = 0
     priv detail: bool = false
@@ -61,6 +64,7 @@ priv fn mouse_key(mut v: View, key: str) -> str {
     if row == v.bottom {
         return if col < 10 { "?" } else if col < 21 { "/" } else if col < 30 { "s" } else if col < 39 { "t" } else if col < 55 { "\r" } else { "q" }
     }
+    if v.task_right > 0 && (col < v.task_left || col > v.task_right) { return "" }
     if v.first_row == 0 { return "" }
     if row == v.first_row { return "s" }
     if row > v.first_row && row <= v.first_row + v.page {
@@ -109,7 +113,11 @@ priv fn configure(mut v: View, key: str, dir: str) -> bool needs { std.sys.Fs } 
         "!" | "@" | "#" | "0" => preset(mut v.cfg, match key { "!" => 1, "@" => 2, "#" => 3, _ => 0 }),
         "+" | "=" => v.cfg.interval = std.num.min(60000, v.cfg.interval + 100),
         "-" => v.cfg.interval = std.num.max(100, delta(v.cfg.interval, 100)),
-        "c" => v.cfg.theme = (v.cfg.theme + 1) % 4,
+        "c" => { v.custom = .None; v.cfg.theme = (v.cfg.theme + 1) % 4 },
+        "[" => v.cfg.split = std.num.max(30, v.cfg.split - 2),
+        "]" => v.cfg.split = std.num.min(65, v.cfg.split + 2),
+        "l" => v.cfg.mirrored = !v.cfg.mirrored,
+        "u" => v.cfg.cpu_bottom = !v.cfg.cpu_bottom,
         "g" => v.cfg.graph = (v.cfg.graph + 1) % 3,
         "m" => v.cfg.mouse = !v.cfg.mouse,
         "e" => v.cfg.expanded = !v.cfg.expanded,

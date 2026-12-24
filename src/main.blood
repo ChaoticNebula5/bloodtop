@@ -12,7 +12,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
     if visible(v.cfg, 5) { refresh(mut dash.ps) }
     if !live {
         update(mut dash, prev, now, v, 110, true)
-        std.sys.Stdio.write_out(frame(mut v, dash, 110, 36, false))?
+        std.sys.Stdio.write_out(frame(mut v, dash, now, 110, 36, false))?
         return 0
     }
     let poll = std.sys.Poll.open()?
@@ -44,7 +44,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
                 width = ws.cols.to_u64()
                 update(mut dash, prev, now, v, width, tick)
             }
-            std.sys.Stdio.write_out(frame(mut v, dash, width, ws.rows.to_u64(), true))?
+            std.sys.Stdio.write_out(frame(mut v, dash, now, width, ws.rows.to_u64(), true))?
         }
         tick = false
         redraw = false
@@ -86,7 +86,7 @@ priv fn monitor(mut v: View, dir: str, live: bool) -> u8 needs {
 }
 
 priv fn usage() -> str {
-    "Usage: bloodtop [--once] [-u 100..60000] [-p 0..3] [-f filter] [-t] [--low-color] [--no-mouse]\nPress ? for controls. Redirected output prints one snapshot.\n"
+    "Usage: bloodtop [--once] [-u 100..60000] [-p 0..3] [-f filter] [-t] [--low-color] [--no-mouse] [--theme FILE] [--config]\nPress ? for controls. Redirected output prints one snapshot.\n"
 }
 
 pub fn main() -> u8 needs {
@@ -95,6 +95,7 @@ pub fn main() -> u8 needs {
     let args = std.os.args()
     let dir = settings_dir()
     let v = View { cfg: settings(dir) }
+    if !dir.is_empty() { v.custom = load_theme("$dir/current.theme") }
     let live = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     let i: u64 = 0
     while i < args.len() {
@@ -102,11 +103,17 @@ pub fn main() -> u8 needs {
         i += 1
         match flag {
             "--once" => live = false,
+            "--theme" => {
+                if i == args.len() { std.sys.Stdio.eprintln(usage()); return 2 }
+                v.custom = load_theme(args[i])
+                if v.custom.is_none() { std.sys.Stdio.eprintln("Invalid theme file"); return 2 }
+                i += 1
+            },
             "-h" | "--help" => { std.sys.Stdio.write_out(usage())?; return 0 },
-            "-v" | "--version" => { std.sys.Stdio.write_out("bloodtop 0.2.0\n")?; return 0 },
+            "-v" | "--version" => { std.sys.Stdio.write_out("bloodtop 0.3.0\n")?; return 0 },
             "--no-mouse" => v.cfg.mouse = false,
-            "-t" | "--tty_on" => { v.cfg.graph = 2; v.cfg.theme = 3 },
-            "--low-color" | "-lc" => v.cfg.theme = 3,
+            "-t" | "--tty_on" => { v.custom = .None; v.cfg.graph = 2; v.cfg.theme = 3 },
+            "--low-color" | "-lc" => { v.custom = .None; v.cfg.theme = 3 },
             "--config" => { std.sys.Stdio.write_out("${std.json.encode(v.cfg)}\n")?; return 0 },
             "-p" | "--preset" | "-u" | "--update" | "-f" | "--filter" => {
                 if i == args.len() { std.sys.Stdio.eprintln(usage()); return 2 }

@@ -1,0 +1,175 @@
+namespace bloodtop
+
+@derive(Copy)
+priv struct Box {
+    priv x: u64
+    priv y: u64
+    priv w: u64
+    priv h: u64
+}
+
+priv fn put(mut out: str, x: u64, y: u64, color: str, value: str) {
+    out.push("\x1b[${y};${x}H$color$value")
+}
+
+priv fn fit(text: str, width: u64) -> str {
+    text[0..text.floor_char_boundary(std.num.min(width, text.len()))].clone()
+}
+
+priv fn outline(mut out: str, b: Box, p: Palette, name: str) {
+    let label = fit(name, b.w - 6)
+    let rule = std.text.repeat("─", b.w - label.len() - 6)
+    put(mut out, b.x, b.y, p.border, "╭─┤${p.title}$label${p.border}├$rule─╮")
+    let fill = std.text.repeat(" ", b.w - 2)
+    for i in 1..b.h - 1 { put(mut out, b.x, b.y + i, p.border, "│$fill│") }
+    put(mut out, b.x, b.y + b.h - 1, p.border, "╰${std.text.repeat("─", b.w - 2)}╯")
+}
+
+priv fn bar(mut out: str, x: u64, y: u64, width: u64, value: u64, p: Palette) {
+    let used = (value * width + 50) / 100
+    put(mut out, x, y, p.graph, std.text.repeat("━", used))
+    out.push(p.muted)
+    out.push(std.text.repeat("┄", width - used))
+}
+
+priv fn chart(mut out: str, b: Box, h: History, p: Palette, minimum: u64, style: u64) {
+    let count = std.num.min(h.values.len(), b.w)
+    let start = h.next + 160 - count
+    let peak = std.num.max(1, minimum)
+    for i in 0..count { peak = std.num.max(peak, h.values[(start + i) % 160]) }
+    let glyphs: Vec<str> = if style == 1 { [" ", "⣀", "⣀", "⣤", "⣤", "⣶", "⣶", "⣿", "⣿"] }
+        else { [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] }
+    for r in 0..b.h {
+        let line = ""
+        for i in 0..count {
+            let value = h.values[(start + i) % 160]
+            let scaled = (value * b.h * 8 + peak - 1) / peak
+            line.push(glyphs[std.num.min(8u64, delta(scaled, 8 * r))])
+        }
+        put(mut out, b.x + b.w - count, b.y + b.h - r - 1, if r == 0 { p.graph } else { p.title }, line)
+    }
+}
+
+priv fn cpu_box(mut out: str, b: Box, dash: Dashboard, v: View, p: Palette) {
+    let state = if v.paused { "paused" } else { "${v.cfg.interval} ms" }
+    outline(mut out, b, p, " 1 CPU  |  bloodtop   ? menu   $state ")
+    let side = std.num.min(55, b.w / 2)
+    let x = b.x + b.w - side
+    let w = b.w - side - 4
+    let busy = dash.load
+    put(mut out, x, b.y + 1, p.title, "CPU")
+    bar(mut out, x + 5, b.y + 1, side - 13, busy, p)
+    put(mut out, x + side - 6, b.y + 1, p.text, "$busy%")
+    let max_rows = b.h - 3
+    let cols = std.num.min(side / 12, std.num.max(1, (dash.cores.len() + max_rows - 1) / max_rows))
+    let rows = std.num.min(max_rows, (dash.cores.len() + cols - 1) / cols)
+    let step = (side - 1) / cols
+    for i in 0..std.num.min(dash.cores.len(), rows * cols) {
+        let y = b.y + 2 + i % rows
+        let left = x + (i / rows) * step
+        let c = dash.cores[i]
+        put(mut out, left, y, p.muted, "C$i")
+        bar(mut out, left + 4, y, step - 10, c, p)
+        put(mut out, left + step - 5, y, p.text, "$c%")
+    }
+    let focused = v.core % (dash.cores.len() + 1) != 0 && dash.panels[0].len() > 2
+    if focused { put(mut out, b.x + 2, b.y + 1, p.title, fit(dash.panels[0][2].trim(), w)) }
+    let inset = if focused { 2u64 } else { 1u64 }
+    chart(mut out, Box { x: b.x + 2, y: b.y + inset, w, h: b.h - 2 - inset }, dash.cpu, p, 100, v.cfg.graph)
+    if dash.panels[0].len() > 1 {
+        put(mut out, b.x + 2, b.y + b.h - 2, p.text, fit(dash.panels[0][1].trim(), w))
+    }
+}
+
+priv fn mem_box(mut out: str, b: Box, now: Sample, dash: Dashboard, p: Palette) {
+    outline(mut out, b, p, " 2 MEM ")
+    let values: Vec<u64> = [delta(now.total, now.available), now.available, now.cached, now.free, delta(now.swap, now.swap_free), now.buffers]
+    let names: Vec<str> = ["Used", "Avail", "Cache", "Free", "Swap", "Buffer"]
+    for i in 0..std.num.min(values.len(), b.h - 2) {
+        let y = b.y + 1 + i
+        let total = if i == 4 { now.swap } else { now.total }
+        put(mut out, b.x + 2, y, p.text, names[i])
+        let amount = values[i] / 1024
+        let value = ""
+        value.push_u64_pad_start(amount, 6, std.text.Char(' '))
+        put(mut out, b.x + b.w - 12, y, p.title, "$value MiB")
+        if b.w > 22 { bar(mut out, b.x + 9, y, b.w - 22, percent(values[i], total), p) }
+    }
+    if b.h > 8 { chart(mut out, Box { x: b.x + 2, y: b.y + 7, w: b.w - 4, h: b.h - 8 }, dash.mem, p, 100, 0) }
+}
+
+priv fn task_box(mut out: str, b: Box, dash: Dashboard, mut v: View, p: Palette) needs { std.sys.Fs } {
+    let count = process_count(dash.ps, v.filter, v.cfg.tree)
+    v.selected = std.num.min(v.selected, delta(count, 1))
+    let sort = sort_name(v.cfg.sort)
+    let direction = if v.cfg.reverse { "<" } else { ">" }
+    let tree = if v.cfg.tree { "tree" } else { "list" }
+    outline(mut out, b, p, " 5 PROC  $count   / ${v.filter}   $tree   $direction $sort ")
+    v.task_left = b.x
+    v.task_right = b.x + b.w - 1
+    v.first_row = b.y + 1
+    v.page = b.h - 3
+    let lines = process_lines(dash.ps, b.w - 4, b.h - 2, v.selected, v.cfg.sort, v.cfg.reverse, v.cfg.tree, v.filter, v.detail)
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let color = if i == 0 { p.title } else if line.starts_with(">") { p.selected } else { p.text }
+        put(mut out, b.x + 2, b.y + i + 1, color, line)
+        if line.starts_with(">") { out.push(std.text.repeat(" ", delta(b.w - 4, line.len()))) }
+    }
+}
+
+priv fn wide_frame(mut v: View, dash: Dashboard, now: Sample, width: u64, height: u64, p: Palette) -> str needs { std.sys.Fs } {
+    let out = ""
+    v.bottom = height
+    let top = std.num.clamp(height / 3, 8, 16)
+    let lower = height - top - 1
+    let start = if v.cfg.cpu_bottom { 1 } else { top + 1 }
+    let side = std.num.clamp(width * v.cfg.split / 100, 39, width - 48)
+    let x = if v.cfg.mirrored { width - side + 1 } else { 1 }
+    let tasks = if v.cfg.mirrored { 1 } else { side + 1 }
+    let cpu_y = if v.cfg.cpu_bottom { lower + 1 } else { 1 }
+    cpu_box(mut out, Box { x: 1, y: cpu_y, w: width, h: top }, dash, v, p)
+    task_box(mut out, Box { x: tasks, y: start, w: width - side, h: lower }, dash, mut v, p)
+    let hw = if dash.panels.len() > 4 { std.num.min(dash.panels[4].len(), delta(lower, 16)) } else { 0 }
+    let space = lower - hw
+    let mem = std.num.clamp(space / 3, 5, 9)
+    let disk = std.num.min(space - mem - 5, std.num.max(5, dash.panels[3].len() + 2))
+    let net = space - mem - disk
+    mem_box(mut out, Box { x, y: start, w: side, h: mem }, now, dash, p)
+    let y = start + mem
+    outline(mut out, Box { x, y, w: side, h: disk }, p, " 4 DISK   d device ")
+    for i in 1..std.num.min(dash.panels[3].len(), disk - 1) {
+        put(mut out, x + 2, y + i, p.text, fit(dash.panels[3][i].trim(), side - 4))
+    }
+    if dash.panels[3].len() < disk - 1 {
+        let depth = disk - 1 - dash.panels[3].len()
+        chart(mut out, Box { x: x + 2, y: y + dash.panels[3].len(), w: side - 4, h: depth }, dash.disk, p, 1, v.cfg.graph)
+    }
+    let at = y + disk
+    outline(mut out, Box { x, y: at, w: side, h: net }, p, " 3 NET   n interface ")
+    let span = side - 4
+    let info = dash.panels[2]
+    let detail = std.num.min(info.len() - 1, net - 4)
+    for i in 0..detail {
+        put(mut out, x + 2, at + 1 + i, p.text, fit(info[i + 1].trim(), span))
+    }
+    let baseline = at + 1 + detail
+    let half = (net - 2 - detail) / 2
+    for i in 0..2 {
+        let pos = baseline + i * half
+        let label = if i == 0 { "Down  ${dash.rx} KiB/s" } else { "Up    ${dash.tx} KiB/s" }
+        put(mut out, x + 2, pos, p.title, label)
+        let area = Box { x: x + 22, y: pos, w: side - 24, h: if i == 0 { half } else { net - 2 - detail - half } }
+        if i == 0 { chart(mut out, area, dash.net, p, 1, v.cfg.graph) }
+        else { chart(mut out, area, dash.upload, p, 1, v.cfg.graph) }
+    }
+    for i in 0..hw {
+        let line = fit(dash.panels[4][i].trim(), side - 2)
+        put(mut out, x, at + net + i, p.muted, " $line${std.text.repeat(" ", side - 1 - line.len())}")
+    }
+    let footer = fit(prompt(v), width)
+    put(mut out, 1, height, p.title, footer)
+    out.push(std.text.repeat(" ", width - footer.len()))
+    out.push("\x1b[0m")
+    out
+}

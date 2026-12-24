@@ -1,0 +1,13 @@
+namespace bloodtop
+
+test "split layout stays within the terminal at both width limits" {
+    let dash = Dashboard { panels: [["CPU"], ["MEM"], ["NET"], ["DISK"]], ps: process_fixture() }
+    let now = Sample { time: 1 }
+    for size in [30u64, 65u64] {
+        let v = View { cfg: Settings { split: size, mirrored: size == 65, cpu_bottom: size == 65 } }
+        let text = provide { std.sys.SystemFs } { frame(mut v, dash, now, 88, 25, true) }
+        assert text.contains("CPU") && text.contains("PROC") && text.contains("worker")
+        assert v.task_right <= 88 && v.first_row + v.page < 25
+        assert text.contains("48;2;18;9;12;")
+    }
+}
