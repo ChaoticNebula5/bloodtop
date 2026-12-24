@@ -65,4 +65,4 @@ bench: build
     done
 
 install: build
-  install bloodtop ~/.local/bin/
+    install -Dm755 bloodtop "$HOME/.local/bin/bloodtop"
