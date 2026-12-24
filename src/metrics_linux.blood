@@ -1,0 +1,40 @@
+namespace bloodtop
+
+@repr(C)
+priv struct StatVfs {
+    priv block_size: u64 = 0
+    priv fragment_size: u64 = 0
+    priv blocks: u64 = 0
+    priv free: u64 = 0
+    priv tail: [u64; 10] = [0; 10]
+}
+
+priv extern service LinuxMetrics {
+    fn statvfs(path: std.ffi.CStr, mut out: StatVfs) -> i32 = "statvfs"
+    fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket"
+    fn ioctl(fd: i32, request: u64, ...mut value: std.os.SockValue) -> i32 = "ioctl"
+    fn close(fd: i32) -> i32 = "close"
+}
+
+priv fn interface_address(name: str) -> str needs { LinuxMetrics } {
+    if name.len() >= 16 { return "" }
+    let fd = LinuxMetrics.socket(2, 0x80002, 0)
+    if fd < 0 { return "" }
+    defer { let _ = LinuxMetrics.close(fd) }
+    let req = std.os.SockValue { bytes: [0; 128] }
+    for i in 0..name.len() { req.bytes[i] = name.byte(i) }
+    if LinuxMetrics.ioctl(fd, 0x8915, mut req) < 0 { return "" }
+    "${req.bytes[20]}.${req.bytes[21]}.${req.bytes[22]}.${req.bytes[23]}"
+}
+
+priv fn capacity(path: str) -> str needs { LinuxMetrics } {
+    provide { std.mem.Arena } {
+        let mount = (try std.ffi.CStr.from_str(path)).ok()
+        let .Some(cpath) = mount else { return "" }
+        let fs = StatVfs {}
+        if LinuxMetrics.statvfs(cpath, mut fs) != 0 || fs.blocks == 0 { return "" }
+        let used = delta(fs.blocks, fs.free)
+        let unit = fs.fragment_size
+        "${percent(used, fs.blocks)}%  ${used * unit / 1048576} / ${fs.blocks * unit / 1048576} MiB"
+    }
+}
