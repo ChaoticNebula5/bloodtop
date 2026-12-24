@@ -1,6 +1,27 @@
 namespace bloodtop
 
+@derive(Copy)
+priv struct CpuTime {
+    priv ticks: u64
+    priv idle: u64
+}
+
+@derive(Copy)
+priv struct Traffic {
+    priv received: u64
+    priv sent: u64
+    priv busy_ms: u64 = 0
+}
+
 priv struct Sample {
+    priv cores: Map<str, CpuTime> = Map.new()
+    priv interfaces: Map<str, Traffic> = Map.new()
+    priv disks: Map<str, Traffic> = Map.new()
+    priv free: u64 = 0
+    priv cached: u64 = 0
+    priv buffers: u64 = 0
+    priv swap: u64 = 0
+    priv swap_free: u64 = 0
     priv time: u64
     priv ticks: u64 = 0
     priv idle: u64 = 0
@@ -17,20 +38,36 @@ priv fn number(s: str) -> u64 {
 }
 
 priv fn cpu(mut sample: Sample, stat: str) {
-    let line = stat[0..(stat.find("\n") ?? stat.len())]
-    let fields = line.split_whitespace()
-    if fields.len() < 9 { return }
-    for i in 1..9 { sample.ticks += number(fields[i]) }
-    sample.idle = number(fields[4]) + number(fields[5])
+    for line in stat.lines_views() {
+        if !line.starts_with("cpu") { break }
+        let fields = line.split_whitespace()
+        if fields.len() < 9 { continue }
+        let ticks: u64 = 0
+        for i in 1..9 { ticks += number(fields[i]) }
+        let idle = number(fields[4]) + number(fields[5])
+        if fields[0] == "cpu" {
+            sample.ticks = ticks
+            sample.idle = idle
+        } else {
+            sample.cores.insert(fields[0][3..].clone(), CpuTime { ticks, idle })
+        }
+    }
 }
 
 priv fn memory(mut sample: Sample, info: str) {
     for line in info.lines_views() {
-        if line.starts_with("MemTotal:") || line.starts_with("MemAvailable:") {
-            let fields = line.split_whitespace()
-            if fields.len() < 2 { continue }
-            if fields[0] == "MemTotal:" { sample.total = number(fields[1]) }
-            else { sample.available = number(fields[1]) }
+        let fields = line.split_whitespace()
+        if fields.len() < 2 { continue }
+        let value = number(fields[1])
+        match fields[0] {
+            "MemTotal:" => sample.total = value,
+            "MemAvailable:" => sample.available = value,
+            "MemFree:" => sample.free = value,
+            "Buffers:" => sample.buffers = value,
+            "Cached:" | "SReclaimable:" => sample.cached += value,
+            "SwapTotal:" => sample.swap = value,
+            "SwapFree:" => sample.swap_free = value,
+            _ => (),
         }
     }
 }
@@ -41,8 +78,11 @@ priv fn network(mut sample: Sample, dev: str) {
         if colon == line.len() || line[0..colon].trim() == "lo" { continue }
         let fields = line[colon + 1..].split_whitespace()
         if fields.len() < 9 { continue }
-        sample.rx += number(fields[0])
-        sample.tx += number(fields[8])
+        let received = number(fields[0])
+        let sent = number(fields[8])
+        sample.rx += received
+        sample.tx += sent
+        sample.interfaces.insert(line[0..colon].trim(), Traffic { received, sent })
     }
 }
 
@@ -54,11 +94,14 @@ priv fn sample() -> Sample needs { std.sys.Fs, std.sys.Clock } fails { std.sys.I
     let disks = std.sys.Fs.read_text("/proc/diskstats") ?? ""
     for line in disks.lines_views() {
         let fields = line.split_whitespace()
-        if fields.len() < 10 { continue }
+        if fields.len() < 13 { continue }
         let name = fields[2]
         if !(std.sys.Fs.exists("/sys/block/$name/device") ?? false) { continue }
-        s.read += number(fields[5]) * 512
-        s.written += number(fields[9]) * 512
+        let received = number(fields[5]) * 512
+        let sent = number(fields[9]) * 512
+        s.read += received
+        s.written += sent
+        s.disks.insert(name.clone(), Traffic { received, sent, busy_ms: number(fields[12]) })
     }
     s
 }

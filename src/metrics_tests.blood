@@ -1,0 +1,14 @@
+namespace bloodtop
+
+test "track cores by id even when a core goes offline" {
+    let s = Sample { time: 0 }
+    cpu(mut s, "cpu 1 2 3 4 5 6 7 8\ncpu3 1 2 3 4 5 6 7 8\n")
+    let core = s.cores.get("3")?
+    assert core.ticks == 36 && core.idle == 9
+}
+
+test "account for cache, reclaimable slab, buffers and swap" {
+    let s = Sample { time: 0 }
+    memory(mut s, "Cached: 128 kB\nSReclaimable: 32 kB\nBuffers: 40 kB\nSwapTotal: 100 kB\nSwapFree: 90 kB")
+    assert s.cached == 160 && s.buffers == 40 && s.swap - s.swap_free == 10
+}
